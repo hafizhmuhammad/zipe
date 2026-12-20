@@ -1,0 +1,573 @@
+-- AUTO PLANT BLOXTOPIA MOBILE + ANTI AFK - versi CHICKEN FLOW
+if getgenv().AP_LOADED then
+    warn("[AutoPlant] Sudah jalan, tekan X di panel lalu jalankan ulang.")
+    return
+end
+getgenv().AP_LOADED = true
+
+local Players = game:GetService("Players")
+local VIM = game:GetService("VirtualInputManager")
+local VirtualUser = game:GetService("VirtualUser")
+local GuiService = game:GetService("GuiService")
+local RunService = game:GetService("RunService")
+local UIS = game:GetService("UserInputService")
+local player = Players.LocalPlayer
+
+local isMobile = UIS.TouchEnabled and not UIS.KeyboardEnabled
+
+local cfg = {
+    slot = 1,
+    dir = 1,
+    tile = nil,
+    interval = 0.15,
+    down = 2,                  -- tanam berapa tile ke bawah dari karakter (Chicken Flow = 2)
+    lead = 0,                  -- titik tanam berapa tile di depan karakter
+    drops = 2,                 -- turun berapa plat tiap selesai baris
+    hotkey = Enum.KeyCode.Z,
+    hideKey = Enum.KeyCode.X,
+    useMoveApi = isMobile,
+    useTouch = isMobile,
+    antiAfk = true,
+    hidePanel = true,
+}
+local running = false
+local curDir = 1
+local lastPlantT = 0
+
+local numKeys = {
+    Enum.KeyCode.One, Enum.KeyCode.Two, Enum.KeyCode.Three,
+    Enum.KeyCode.Four, Enum.KeyCode.Five, Enum.KeyCode.Six,
+    Enum.KeyCode.Seven, Enum.KeyCode.Eight, Enum.KeyCode.Nine,
+}
+
+-- ===== ANTI AFK =====
+player.Idled:Connect(function()
+    if cfg.antiAfk then
+        pcall(function()
+            VirtualUser:CaptureController()
+            VirtualUser:ClickButton2(Vector2.new())
+        end)
+    end
+end)
+
+task.spawn(function()
+    while getgenv().AP_LOADED do
+        task.wait(45)
+        if cfg.antiAfk then
+            pcall(function()
+                VirtualUser:CaptureController()
+                VirtualUser:ClickButton2(Vector2.new())
+            end)
+        end
+    end
+end)
+
+-- ===== INPUT =====
+local function keyDown(kc) VIM:SendKeyEvent(true, kc, false, game) end
+local function keyUp(kc) VIM:SendKeyEvent(false, kc, false, game) end
+
+local function tap(kc)
+    keyDown(kc)
+    task.wait(0.05)
+    keyUp(kc)
+end
+
+local moveVec = nil
+RunService:BindToRenderStep("AP_Move", Enum.RenderPriority.Last.Value + 1, function()
+    if moveVec then
+        local char = player.Character
+        local hum = char and char:FindFirstChildOfClass("Humanoid")
+        if hum then hum:Move(moveVec, true) end
+    end
+end)
+
+local function moveOn(kind, sign)
+    if cfg.useMoveApi then
+        moveVec = (kind == "H") and Vector3.new(sign, 0, 0) or Vector3.new(0, 0, 1)
+    else
+        if kind == "H" then
+            keyDown(sign == 1 and Enum.KeyCode.D or Enum.KeyCode.A)
+        else
+            keyDown(Enum.KeyCode.S)
+        end
+    end
+end
+
+local function moveOff()
+    moveVec = nil
+    for _, k in ipairs({Enum.KeyCode.D, Enum.KeyCode.A, Enum.KeyCode.S}) do keyUp(k) end
+end
+
+local function click(x, y)
+    local vp = workspace.CurrentCamera.ViewportSize
+    if x < vp.X * 0.01 or x > vp.X * 0.99 then return end
+    if y < vp.Y * 0.1 or y > vp.Y * 0.95 then return end
+    if x > vp.X * 0.75 and y < vp.Y * 0.3 then return end
+    y = y + GuiService:GetGuiInset().Y
+    if cfg.useTouch then
+        VIM:SendTouchEvent(1, 0, x, y)
+        task.wait(0.05)
+        VIM:SendTouchEvent(1, 2, x, y)
+    else
+        VIM:SendMouseMoveEvent(x, y, game)
+        task.wait(0.02)
+        VIM:SendMouseButtonEvent(x, y, 0, true, game, 0)
+        task.wait(0.04)
+        VIM:SendMouseButtonEvent(x, y, 0, false, game, 0)
+    end
+end
+
+-- ===== WORLD =====
+local function getRoot()
+    local char = player.Character
+    local root = char and char:FindFirstChild("HumanoidRootPart")
+    local hum = char and char:FindFirstChildOfClass("Humanoid")
+    if root and hum and hum.Health > 0 then return root, hum end
+end
+
+local function getRight()
+    local r = workspace.CurrentCamera.CFrame.RightVector
+    r = Vector3.new(r.X, 0, r.Z)
+    if r.Magnitude < 0.01 then r = Vector3.new(1, 0, 0) end
+    return r.Unit * curDir
+end
+
+local function detectTile()
+    local root = getRoot()
+    if not root then return 4 end
+    local counts = {}
+    pcall(function()
+        local params = OverlapParams.new()
+        params.FilterType = Enum.RaycastFilterType.Exclude
+        params.FilterDescendantsInstances = {player.Character}
+        for _, p in ipairs(workspace:GetPartBoundsInRadius(root.Position, 80, params)) do
+            if p:IsA("BasePart") then
+                for _, s in ipairs({p.Size.X, p.Size.Y}) do
+                    local r = math.floor(s * 2 + 0.5) / 2
+                    if r >= 1.5 and r <= 12 then
+                        counts[r] = (counts[r] or 0) + 1
+                    end
+                end
+            end
+        end
+    end)
+    local best, bestN = 4, 0
+    for size, n in pairs(counts) do
+        if n > bestN then best, bestN = size, n end
+    end
+    return best
+end
+
+-- posisi dunia tile tanam: k tile ke samping dari karakter, lalu cfg.down tile ke bawah
+local function plantPos(base, right, k, tile)
+    return base + right * (k * tile) + Vector3.new(0, -cfg.down * tile, 0)
+end
+
+-- ===== GUI =====
+local gui = Instance.new("ScreenGui")
+gui.Name = "AutoPlantGui"
+gui.ResetOnSpawn = false
+gui.DisplayOrder = 999
+pcall(function() gui.Parent = game:GetService("CoreGui") end)
+if not gui.Parent then gui.Parent = player:WaitForChild("PlayerGui") end
+
+local FULL_H, MIN_H = 322, 28
+local frame = Instance.new("Frame")
+frame.Size = UDim2.new(0, 190, 0, FULL_H)
+frame.Position = UDim2.new(0, 70, 0.05, 0)
+frame.BackgroundColor3 = Color3.fromRGB(25, 25, 30)
+frame.BackgroundTransparency = 0.08
+frame.BorderSizePixel = 0
+frame.Active = true
+frame.Draggable = true
+frame.ClipsDescendants = true
+frame.Parent = gui
+Instance.new("UICorner", frame).CornerRadius = UDim.new(0, 8)
+
+local title = Instance.new("TextLabel")
+title.Size = UDim2.new(1, -60, 0, MIN_H)
+title.Position = UDim2.new(0, 8, 0, 0)
+title.BackgroundTransparency = 1
+title.TextColor3 = Color3.new(1, 1, 1)
+title.Font = Enum.Font.GothamBold
+title.TextSize = 12
+title.TextXAlignment = Enum.TextXAlignment.Left
+title.Text = "AUTO PLANT CHICKEN FLOW"
+title.Parent = frame
+
+local function smallBtn(text, xOff, color)
+    local b = Instance.new("TextButton")
+    b.Size = UDim2.new(0, 24, 0, 22)
+    b.Position = UDim2.new(1, xOff, 0, 3)
+    b.BackgroundColor3 = color
+    b.TextColor3 = Color3.new(1, 1, 1)
+    b.Font = Enum.Font.GothamBold
+    b.TextSize = 12
+    b.Text = text
+    b.Parent = frame
+    Instance.new("UICorner", b).CornerRadius = UDim.new(0, 5)
+    return b
+end
+local minBtn = smallBtn("—", -56, Color3.fromRGB(70, 70, 85))
+local closeBtn = smallBtn("X", -28, Color3.fromRGB(150, 50, 50))
+
+local content = Instance.new("Frame")
+content.Size = UDim2.new(1, 0, 1, -MIN_H)
+content.Position = UDim2.new(0, 0, 0, MIN_H)
+content.BackgroundTransparency = 1
+content.Parent = frame
+
+local status = Instance.new("TextLabel")
+status.Size = UDim2.new(1, -10, 0, 20)
+status.Position = UDim2.new(0, 5, 0, 2)
+status.BackgroundTransparency = 1
+status.TextColor3 = Color3.fromRGB(255, 200, 80)
+status.Font = Enum.Font.GothamBold
+status.TextSize = 12
+status.Text = "Status: siap"
+status.Parent = content
+
+local function row(name, y, init, onChange)
+    local l = Instance.new("TextLabel")
+    l.Size = UDim2.new(0.58, 0, 0, 22)
+    l.Position = UDim2.new(0, 10, 0, y)
+    l.BackgroundTransparency = 1
+    l.TextColor3 = Color3.new(1, 1, 1)
+    l.Font = Enum.Font.GothamBold
+    l.TextSize = 12
+    l.TextXAlignment = Enum.TextXAlignment.Left
+    l.Text = name
+    l.Parent = content
+    local b = Instance.new("TextBox")
+    b.Size = UDim2.new(0.28, 0, 0, 22)
+    b.Position = UDim2.new(0.68, 0, 0, y)
+    b.BackgroundColor3 = Color3.fromRGB(50, 50, 60)
+    b.TextColor3 = Color3.new(1, 1, 1)
+    b.Font = Enum.Font.Gotham
+    b.TextSize = 12
+    b.Text = init
+    b.ClearTextOnFocus = false
+    b.Parent = content
+    Instance.new("UICorner", b).CornerRadius = UDim.new(0, 5)
+    b.FocusLost:Connect(function() b.Text = onChange(b.Text) end)
+    return b
+end
+
+row("Slot seed", 28, "1", function(t)
+    local n = tonumber(t)
+    if n then cfg.slot = math.clamp(math.floor(n), 1, 9) end
+    return tostring(cfg.slot)
+end)
+
+local tileBox = row("Tile", 54, "auto", function(t)
+    local n = tonumber(t)
+    if n then cfg.tile = math.clamp(n, 1, 12) return tostring(cfg.tile) end
+    cfg.tile = nil
+    return "auto"
+end)
+
+row("Jeda tanam (dtk)", 80, tostring(cfg.interval), function(t)
+    local n = tonumber(t)
+    if n then cfg.interval = math.clamp(n, 0.03, 2) end
+    return tostring(cfg.interval)
+end)
+
+row("Tile ke bawah", 106, tostring(cfg.down), function(t)
+    local n = tonumber(t)
+    if n then cfg.down = math.clamp(math.floor(n), 0, 6) end
+    return tostring(cfg.down)
+end)
+
+row("Maju (tile)", 132, tostring(cfg.lead), function(t)
+    local n = tonumber(t)
+    if n then cfg.lead = math.clamp(math.floor(n), -2, 4) end
+    return tostring(cfg.lead)
+end)
+
+row("Turun plat", 158, tostring(cfg.drops), function(t)
+    local n = tonumber(t)
+    if n then cfg.drops = math.clamp(math.floor(n), 1, 6) end
+    return tostring(cfg.drops)
+end)
+
+local function toggleBtn(y, getter, setter)
+    local b = Instance.new("TextButton")
+    b.Size = UDim2.new(1, -20, 0, 24)
+    b.Position = UDim2.new(0, 10, 0, y)
+    b.BackgroundColor3 = Color3.fromRGB(50, 50, 60)
+    b.TextColor3 = Color3.new(1, 1, 1)
+    b.Font = Enum.Font.Gotham
+    b.TextSize = 11
+    b.Parent = content
+    Instance.new("UICorner", b).CornerRadius = UDim.new(0, 5)
+    local function refresh() b.Text = getter() end
+    b.MouseButton1Click:Connect(function() setter() refresh() end)
+    refresh()
+end
+
+toggleBtn(188,
+    function() return "Mulai ke: " .. (cfg.dir == 1 and "KANAN" or "KIRI") end,
+    function() cfg.dir = -cfg.dir end)
+toggleBtn(214,
+    function() return "Gerak: " .. (cfg.useMoveApi and "MOVE (HP)" or "TOMBOL D/A/S") end,
+    function() cfg.useMoveApi = not cfg.useMoveApi end)
+toggleBtn(240,
+    function() return "Klik: " .. (cfg.useTouch and "SENTUH (HP)" or "MOUSE") end,
+    function() cfg.useTouch = not cfg.useTouch end)
+toggleBtn(266,
+    function() return "Anti AFK: " .. (cfg.antiAfk and "ON" or "OFF") end,
+    function() cfg.antiAfk = not cfg.antiAfk end)
+toggleBtn(292,
+    function() return "Panel hilang saat jalan: " .. (cfg.hidePanel and "ON" or "OFF") end,
+    function() cfg.hidePanel = not cfg.hidePanel end)
+
+local minimized = false
+minBtn.MouseButton1Click:Connect(function()
+    minimized = not minimized
+    content.Visible = not minimized
+    frame.Size = UDim2.new(0, 190, 0, minimized and MIN_H or FULL_H)
+    minBtn.Text = minimized and "+" or "—"
+end)
+
+-- tombol START/STOP di tengah atas layar (bisa digeser)
+local topHolder = Instance.new("Frame")
+topHolder.Size = UDim2.new(0, 96, 0, 40)
+topHolder.Position = UDim2.new(0.5, -48, 0, 6)
+topHolder.BackgroundTransparency = 1
+topHolder.Active = true
+topHolder.Draggable = true
+topHolder.Parent = gui
+
+local floatStart = Instance.new("TextButton")
+floatStart.Size = UDim2.new(1, 0, 1, 0)
+floatStart.BackgroundColor3 = Color3.fromRGB(60, 160, 80)
+floatStart.BackgroundTransparency = 0.1
+floatStart.TextColor3 = Color3.new(1, 1, 1)
+floatStart.Font = Enum.Font.GothamBold
+floatStart.TextSize = 15
+floatStart.Text = "START"
+floatStart.Parent = topHolder
+Instance.new("UICorner", floatStart).CornerRadius = UDim.new(0, 10)
+
+-- tombol MENU di kiri
+local menuBtn = Instance.new("TextButton")
+menuBtn.Size = UDim2.new(0, 52, 0, 40)
+menuBtn.Position = UDim2.new(0, 8, 0.4, 0)
+menuBtn.BackgroundColor3 = Color3.fromRGB(70, 70, 90)
+menuBtn.BackgroundTransparency = 0.15
+menuBtn.TextColor3 = Color3.new(1, 1, 1)
+menuBtn.Font = Enum.Font.GothamBold
+menuBtn.TextSize = 13
+menuBtn.Text = "MENU"
+menuBtn.Active = true
+menuBtn.Draggable = true
+menuBtn.Parent = gui
+Instance.new("UICorner", menuBtn).CornerRadius = UDim.new(0, 10)
+
+-- ===== LOGIKA =====
+local function setStatus(t) status.Text = "Status: " .. t end
+
+local function setRunningUI(on)
+    floatStart.Text = on and "STOP" or "START"
+    floatStart.BackgroundColor3 = on and Color3.fromRGB(190, 60, 60) or Color3.fromRGB(60, 160, 80)
+end
+
+local function stop(reason)
+    running = false
+    moveOff()
+    frame.Visible = true
+    setRunningUI(false)
+    setStatus(reason or "berhenti")
+end
+
+-- k = tile ke samping dari karakter (0 = tepat di bawah karakter, 1 = depan, -1 = belakang)
+local function plantAt(k, tile)
+    local root = getRoot()
+    if not root then return end
+    local w = cfg.interval - (tick() - lastPlantT)
+    if w > 0 then task.wait(w) end
+    root = getRoot()
+    if not root then return end
+    local right = getRight()
+    local p, onScreen = workspace.CurrentCamera:WorldToScreenPoint(plantPos(root.Position, right, k, tile))
+    if onScreen then
+        lastPlantT = tick()
+        click(p.X, p.Y)
+    end
+end
+
+local function sweep(offsets, tile)
+    for _, k in ipairs(offsets) do
+        if not running then return end
+        plantAt(k, tile)
+    end
+end
+
+local function plantRow(tile, rowNo)
+    local root = getRoot()
+    if not root then stop("karakter tidak ada") return end
+    local right = getRight()
+
+    setStatus("baris " .. rowNo .. " | sapu awal")
+    sweep({0, -1}, tile)
+    if not running then return end
+
+    root = getRoot()
+    if not root then return end
+    local origin = root.Position:Dot(right)
+    local lastIdx, planted = -1, 0
+    local lastProg, lastMoveT = origin, tick()
+
+    local function pace()
+        local w = cfg.interval - (tick() - lastPlantT)
+        if w > 0 then
+            moveOff()
+            task.wait(w)
+            if running then moveOn("H", curDir) end
+        end
+    end
+
+    -- tanam di tile (idx + offset) relatif origin, di cfg.down tile ke bawah
+    local function fire(idx, offset)
+        local r = getRoot()
+        if not r then return end
+        local rel = r.Position:Dot(right) - origin
+        local target = plantPos(r.Position, right, (idx + offset) - rel / tile, tile)
+        local p, onScreen = workspace.CurrentCamera:WorldToScreenPoint(target)
+        if onScreen then
+            planted += 1
+            lastPlantT = tick()
+            setStatus("baris " .. rowNo .. " | tanam " .. planted)
+            task.spawn(click, p.X, p.Y)
+        end
+    end
+
+    moveOn("H", curDir)
+    while running do
+        root = getRoot()
+        if not root then break end
+        local prog = root.Position:Dot(right)
+        local rel = prog - origin
+        local idx = math.floor(rel / tile + 0.5)
+
+        if idx ~= lastIdx then
+            lastIdx = idx
+            pace()
+            if not running then break end
+            fire(idx, cfg.lead)
+            lastMoveT = tick()
+        end
+
+        if math.abs(prog - lastProg) > tile * 0.1 then
+            lastProg, lastMoveT = prog, tick()
+        elseif tick() - lastMoveT > 0.35 and idx > 0 then
+            break
+        elseif tick() - lastMoveT > 1.5 then
+            moveOff()
+            stop("karakter tidak bisa jalan, coba ganti mode Gerak")
+            return
+        end
+        RunService.Heartbeat:Wait()
+    end
+    moveOff()
+    if not running then return end
+
+    setStatus("baris " .. rowNo .. " | sapu akhir")
+    task.wait(0.05)
+    sweep({1, 0, -1, 2}, tile)
+end
+
+local function dropOnce(tile)
+    local root = getRoot()
+    if not root then return 0 end
+    local startY = root.Position.Y
+    local t0 = tick()
+
+    moveOn("D")
+    while running and tick() - t0 < 3 do
+        root = getRoot()
+        if not root then break end
+        if startY - root.Position.Y >= tile * 0.5 then break end
+        RunService.Heartbeat:Wait()
+    end
+    moveOff()
+
+    local settled, t1 = 0, tick()
+    while running and tick() - t1 < 2 do
+        root = getRoot()
+        if not root then break end
+        if math.abs(root.AssemblyLinearVelocity.Y) < 0.5 then
+            settled += 1
+            if settled >= 3 then break end
+        else
+            settled = 0
+        end
+        RunService.Heartbeat:Wait()
+    end
+    root = getRoot()
+    return root and (startY - root.Position.Y) or 0
+end
+
+-- turun cfg.drops plat berturut-turut; return true kalau semuanya berhasil
+local function dropPlats(tile)
+    for i = 1, cfg.drops do
+        if not running then return false end
+        setStatus("turun plat " .. i .. "/" .. cfg.drops)
+        local dropped = dropOnce(tile)
+        if dropped < tile * 0.5 then return false end
+    end
+    return true
+end
+
+local function start()
+    if running then stop("dihentikan") return end
+    running = true
+    curDir = cfg.dir
+    lastPlantT = 0
+    setRunningUI(true)
+    if cfg.hidePanel then frame.Visible = false end
+
+    task.spawn(function()
+        local tile = cfg.tile or detectTile()
+        if not cfg.tile then tileBox.Text = "auto (" .. tile .. ")" end
+
+        tap(numKeys[cfg.slot])
+        task.wait(0.1)
+
+        local rowNo = 1
+        while running do
+            plantRow(tile, rowNo)
+            if not running then return end
+
+            if not dropPlats(tile) then
+                if running then stop("selesai " .. rowNo .. " baris (tidak ada plat lagi)") end
+                return
+            end
+            curDir = -curDir
+            rowNo += 1
+        end
+    end)
+end
+
+floatStart.MouseButton1Click:Connect(start)
+menuBtn.MouseButton1Click:Connect(function() frame.Visible = not frame.Visible end)
+
+local hotConn = UIS.InputBegan:Connect(function(input, gpe)
+    if gpe or UIS:GetFocusedTextBox() then return end
+    if input.KeyCode == cfg.hotkey then
+        start()
+    elseif input.KeyCode == cfg.hideKey then
+        frame.Visible = not frame.Visible
+    end
+end)
+
+closeBtn.MouseButton1Click:Connect(function()
+    running = false
+    moveOff()
+    pcall(function() RunService:UnbindFromRenderStep("AP_Move") end)
+    hotConn:Disconnect()
+    gui:Destroy()
+    getgenv().AP_LOADED = nil
+end)
+
+print("[AutoPlant CHICKEN FLOW] Siap. Mobile terdeteksi: " .. tostring(isMobile))
