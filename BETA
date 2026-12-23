@@ -16,7 +16,7 @@ local player = Players.LocalPlayer
 local isMobile = UIS.TouchEnabled and not UIS.KeyboardEnabled
 
 local cfg = {
-    slot = 1,
+    slot = 2,
     dir = 1,
     tile = nil,
     interval = 0.15,
@@ -253,7 +253,7 @@ local function row(name, y, init, onChange)
     return b
 end
 
-row("Slot seed", 28, "1", function(t)
+row("Slot seed", 28, "2", function(t)
     local n = tonumber(t)
     if n then cfg.slot = math.clamp(math.floor(n), 1, 9) end
     return tostring(cfg.slot)
