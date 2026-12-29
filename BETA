@@ -1,4 +1,4 @@
--- AUTO PLANT BLOXTOPIA TURBO (remote instan, tanpa kursor) - UI MODERN
+-- AUTO PLANT + HARVEST BLOXTOPIA TURBO (remote instan, tanpa kursor) - UI MODERN
 if getgenv().AP_LOADED then
     warn("[AutoPlant] Sudah jalan, tekan X di panel lalu jalankan ulang.")
     return
@@ -23,28 +23,40 @@ pcall(function() WG = require(RS:WaitForChild("WorldGrid", 5)) end)
 pcall(function() BA = RS:WaitForChild("BlockAction", 5) end)
 
 local cfg = {
-    slot = 2,            -- slot hotbar berisi seed (2-9)
-    dir = 1,             -- 1 = mulai ke kanan, -1 = mulai ke kiri
-    down = 2,            -- tanam berapa tile ke bawah dari karakter (Chicken Flow = 2)
-    drops = 2,           -- turun berapa plat tiap selesai baris
-    placeCd = 0.10,      -- jeda minimum antar perintah tanam (detik)
+    mode = "plant",      -- "plant" atau "harvest" (dipilih lewat tab)
+    -- PLANT
+    slot = 2,
+    dir = 1,
+    down = 2,
+    drops = 2,
+    placeCd = 0.10,
+    -- HARVEST
+    hDir = 1,
+    hDown = 2,
+    hDrops = 2,
+    hitCd = 0.20,
+    -- UMUM
     antiAfk = true,
     hidePanel = true,
     hotkey = Enum.KeyCode.Z,
     hideKey = Enum.KeyCode.X,
 }
-local MAX_TRIES, RETRY_GAP = 3, 0.4
+local MAX_TRIES, RETRY_GAP, MAX_HITS = 3, 0.4, 15
 
 local running = false
+local runMode = "plant"
 local curDir = 1
 local rowTy = nil
-local sent = 0
+local sent, hits, harvested = 0, 0, 0
 
 local numKeys = {
     Enum.KeyCode.One, Enum.KeyCode.Two, Enum.KeyCode.Three,
     Enum.KeyCode.Four, Enum.KeyCode.Five, Enum.KeyCode.Six,
     Enum.KeyCode.Seven, Enum.KeyCode.Eight, Enum.KeyCode.Nine,
 }
+
+local function modeDown() return runMode == "harvest" and cfg.hDown or cfg.down end
+local function modeDrops() return runMode == "harvest" and cfg.hDrops or cfg.drops end
 
 -- ===== ANTI AFK =====
 local function pokeAfk()
@@ -150,19 +162,37 @@ local function getItemId()
     return nil
 end
 
--- pohon/seed yang sudah tertanam ada di Workspace.Trees
-local trees, lastTreeScan = {}, 0
+-- pohon yang ada di dunia: trees[key] = ada, ready[key] = sudah matang
+local trees, ready, pendingH, lastTreeScan = {}, {}, {}, 0
+
 local function scanTrees()
     local now = os.clock()
     if now - lastTreeScan < 0.1 then return end
     lastTreeScan = now
     table.clear(trees)
+    table.clear(ready)
     local f = Workspace:FindFirstChild("Trees")
-    if not f then return end
-    for _, t in ipairs(f:GetChildren()) do
-        local gx, gy = t:GetAttribute("GX"), t:GetAttribute("GY")
-        if typeof(gx) == "number" and typeof(gy) == "number" then
-            trees[gx .. "," .. gy] = true
+    if f then
+        local nowS = Workspace:GetServerTimeNow()
+        if nowS < 1e9 then nowS = os.time() end
+        for _, t in ipairs(f:GetChildren()) do
+            local gx, gy = t:GetAttribute("GX"), t:GetAttribute("GY")
+            if typeof(gx) == "number" and typeof(gy) == "number" then
+                local key = gx .. "," .. gy
+                trees[key] = true
+                local readyAt = tonumber(t:GetAttribute("ReadyAt")) or 0
+                local stage = tonumber(t:GetAttribute("Stage")) or 0
+                if (readyAt > 0 and nowS >= readyAt) or stage >= 3 then
+                    ready[key] = true
+                end
+            end
+        end
+    end
+    -- hitung pohon yang berhasil dipanen (hilang setelah dipukul)
+    for key in pairs(pendingH) do
+        if not trees[key] then
+            harvested += 1
+            pendingH[key] = nil
         end
     end
 end
@@ -174,7 +204,7 @@ end
 
 local tries = {}
 
--- cari tile kosong di jangkauan, tile paling belakang dulu supaya tidak ada yang tertinggal
+-- PLANT: tile kosong di jangkauan (tile paling belakang dulu)
 local function findTarget(cx)
     local range = getRange()
     local now = os.clock()
@@ -193,29 +223,69 @@ local function findTarget(cx)
     return waitingX, false
 end
 
+-- HARVEST: pohon matang di jangkauan (paling belakang dulu)
+local function findHarvest(cx)
+    local range = getRange()
+    for i = 0, 2 * range do
+        local x = cx - curDir * range + curDir * i
+        if BC.InBounds(x, rowTy) and ready[x .. "," .. rowTy] then
+            local t = tries[x]
+            if not t or t.n < MAX_HITS then return x end
+        end
+    end
+    return nil
+end
+
+local function pendingTarget(cx)
+    if runMode == "harvest" then return findHarvest(cx) end
+    return (findTarget(cx))
+end
+
+local function hitDelay()
+    local base = 0.20 * (tonumber(player:GetAttribute("MaladyPunch")) or 1)
+        * (tonumber(player:GetAttribute("BuffPunch")) or 1) + 0.005
+    return math.max(cfg.hitCd, base)
+end
+
 local function startWorker()
     task.spawn(function()
         while running do
             local cx = myCell()
             if cx and rowTy then
                 scanTrees()
-                local itemId = getItemId()
-                if not itemId then
-                    getgenv().AP_STOP_REASON = "Seed di slot " .. cfg.slot .. " habis / kosong"
-                    running = false
-                    break
-                end
-                local x, ready = findTarget(cx)
-                if x and ready then
-                    local t = tries[x] or { n = 0, t = 0 }
-                    t.n += 1
-                    t.t = os.clock()
-                    tries[x] = t
-                    sent += 1
-                    pcall(function() BA:FireServer("Place", x, rowTy, itemId) end)
-                    task.wait(cfg.placeCd)
+                if runMode == "plant" then
+                    local itemId = getItemId()
+                    if not itemId then
+                        getgenv().AP_STOP_REASON = "Seed di slot " .. cfg.slot .. " habis / kosong"
+                        running = false
+                        break
+                    end
+                    local x, rdy = findTarget(cx)
+                    if x and rdy then
+                        local t = tries[x] or { n = 0, t = 0 }
+                        t.n += 1
+                        t.t = os.clock()
+                        tries[x] = t
+                        sent += 1
+                        pcall(function() BA:FireServer("Place", x, rowTy, itemId) end)
+                        task.wait(cfg.placeCd)
+                    else
+                        RunService.Heartbeat:Wait()
+                    end
                 else
-                    RunService.Heartbeat:Wait()
+                    local x = findHarvest(cx)
+                    if x then
+                        local t = tries[x] or { n = 0, t = 0 }
+                        t.n += 1
+                        t.t = os.clock()
+                        tries[x] = t
+                        hits += 1
+                        pendingH[x .. "," .. rowTy] = true
+                        pcall(function() BA:FireServer("Hit", x, rowTy) end)
+                        task.wait(hitDelay())
+                    else
+                        RunService.Heartbeat:Wait()
+                    end
                 end
             else
                 RunService.Heartbeat:Wait()
@@ -241,6 +311,8 @@ local C = {
     warn    = Color3.fromRGB(250, 189, 47),
     err     = Color3.fromRGB(239, 68, 68),
     err2    = Color3.fromRGB(244, 114, 80),
+    harv    = Color3.fromRGB(245, 158, 11),
+    harv2   = Color3.fromRGB(251, 113, 133),
 }
 
 local function tween(obj, props, t)
@@ -291,12 +363,11 @@ gui.DisplayOrder = 999
 pcall(function() gui.Parent = game:GetService("CoreGui") end)
 if not gui.Parent then gui.Parent = player:WaitForChild("PlayerGui") end
 
--- panel utama (tinggi otomatis, tidak akan terpotong)
 local root = Instance.new("Frame")
 root.Name = "Root"
 root.Size = UDim2.new(0, 244, 0, 0)
 root.AutomaticSize = Enum.AutomaticSize.Y
-root.Position = UDim2.new(0, 70, 0.06, 0)
+root.Position = UDim2.new(0, 70, 0.04, 0)
 root.BackgroundColor3 = C.bg
 root.BorderSizePixel = 0
 root.Parent = gui
@@ -330,9 +401,9 @@ logoText.Size = UDim2.new(1, 0, 1, 0)
 local titleL = mkLabel(header, "AUTO PLANT", 15, C.text, Enum.Font.GothamBlack)
 titleL.Position = UDim2.new(0, 52, 0, 8)
 titleL.Size = UDim2.new(0, 120, 0, 18)
-local subL = mkLabel(header, "TURBO  •  Chicken Flow", 10, C.muted, Enum.Font.GothamMedium)
+local subL = mkLabel(header, "TURBO  •  Plant & Harvest", 10, C.muted, Enum.Font.GothamMedium)
 subL.Position = UDim2.new(0, 52, 0, 27)
-subL.Size = UDim2.new(0, 130, 0, 14)
+subL.Size = UDim2.new(0, 140, 0, 14)
 
 local function headBtn(text, xOff, hover)
     local b = Instance.new("TextButton")
@@ -360,11 +431,7 @@ accentLine.BackgroundColor3 = C.accent
 accentLine.BorderSizePixel = 0
 accentLine.Parent = root
 gradient(accentLine, C.accent, C.accent2, 0)
--- beri jarak kiri-kanan untuk garis
-local linePad = Instance.new("UIPadding")
-linePad.Parent = accentLine
 
--- isi panel
 local body = Instance.new("Frame")
 body.LayoutOrder = 3
 body.Size = UDim2.new(1, 0, 0, 0)
@@ -422,26 +489,70 @@ end
 
 local lastStatsKey = ""
 local function setStats(rowNo)
-    local key = rowNo .. ":" .. sent
+    local key = runMode .. rowNo .. ":" .. sent .. ":" .. hits .. ":" .. harvested
     if key == lastStatsKey then return end
     lastStatsKey = key
-    statsText.Text = string.format("Baris %d   •   Kirim %d", rowNo, sent)
+    if runMode == "harvest" then
+        statsText.Text = string.format("Baris %d   •   Pukul %d   •   Panen %d", rowNo, hits, harvested)
+    else
+        statsText.Text = string.format("Baris %d   •   Kirim %d", rowNo, sent)
+    end
 end
 
-local function makeCard(order, h)
+-- TAB: PLANT | HARVEST
+local tabBar = Instance.new("Frame")
+tabBar.LayoutOrder = 3
+tabBar.Size = UDim2.new(1, 0, 0, 38)
+tabBar.BackgroundColor3 = C.card
+tabBar.BorderSizePixel = 0
+tabBar.Parent = body
+corner(tabBar, 12)
+
+local function mkTab(text, xScale)
+    local b = Instance.new("TextButton")
+    b.Size = UDim2.new(0.5, -6, 1, -8)
+    b.Position = UDim2.new(xScale, xScale == 0 and 4 or 2, 0, 4)
+    b.AutoButtonColor = false
+    b.Text = text
+    b.TextSize = 12
+    b.Font = Enum.Font.GothamBold
+    b.BackgroundColor3 = C.card2
+    b.Parent = tabBar
+    corner(b, 9)
+    return b
+end
+local tabPlant = mkTab("PLANT", 0)
+local tabHarv = mkTab("HARVEST", 0.5)
+
+local function newPage(order)
+    local f = Instance.new("Frame")
+    f.LayoutOrder = order
+    f.Size = UDim2.new(1, 0, 0, 0)
+    f.AutomaticSize = Enum.AutomaticSize.Y
+    f.BackgroundTransparency = 1
+    f.Parent = body
+    local l = Instance.new("UIListLayout")
+    l.SortOrder = Enum.SortOrder.LayoutOrder
+    l.Padding = UDim.new(0, 8)
+    l.Parent = f
+    return f
+end
+local pagePlant = newPage(4)
+local pageHarv = newPage(4)
+
+local function makeCard(parent, order, h)
     local card = Instance.new("Frame")
     card.LayoutOrder = order
     card.Size = UDim2.new(1, 0, 0, h or 38)
     card.BackgroundColor3 = C.card
     card.BorderSizePixel = 0
-    card.Parent = body
+    card.Parent = parent
     corner(card, 11)
     return card
 end
 
--- baris angka dengan tombol - dan +
-local function stepper(order, name, get, set, minV, maxV, step, decimals)
-    local card = makeCard(order, 38)
+local function stepper(parent, order, name, get, set, minV, maxV, step, decimals)
+    local card = makeCard(parent, order, 38)
     local lab = mkLabel(card, name, 12, C.text, Enum.Font.GothamMedium)
     lab.Position = UDim2.new(0, 12, 0, 0)
     lab.Size = UDim2.new(0, 96, 1, 0)
@@ -486,27 +597,9 @@ local function stepper(order, name, get, set, minV, maxV, step, decimals)
     render()
 end
 
-stepper(3, "Slot seed",
-    function() return cfg.slot end,
-    function(v) cfg.slot = v; table.clear(idCache) end,
-    2, 9, 1)
-stepper(4, "Tile ke bawah",
-    function() return cfg.down end,
-    function(v) cfg.down = v end,
-    0, 5, 1)
-stepper(5, "Jeda tanam",
-    function() return cfg.placeCd end,
-    function(v) cfg.placeCd = v end,
-    0.05, 1, 0.01, 2)
-stepper(6, "Turun plat",
-    function() return cfg.drops end,
-    function(v) cfg.drops = v end,
-    1, 6, 1)
-
--- pilihan arah (segmented)
-do
-    local card = makeCard(7, 38)
-    local lab = mkLabel(card, "Mulai ke", 12, C.text, Enum.Font.GothamMedium)
+local function segment(parent, order, name, get, set)
+    local card = makeCard(parent, order, 38)
+    local lab = mkLabel(card, name, 12, C.text, Enum.Font.GothamMedium)
     lab.Position = UDim2.new(0, 12, 0, 0)
     lab.Size = UDim2.new(0, 70, 1, 0)
 
@@ -529,17 +622,16 @@ do
             tween(b, { BackgroundColor3 = active and C.accent or C.card2 })
             b.TextColor3 = active and Color3.new(1, 1, 1) or C.muted
         end
-        paint(left, cfg.dir == -1)
-        paint(right, cfg.dir == 1)
+        paint(left, get() == -1)
+        paint(right, get() == 1)
     end
-    left.MouseButton1Click:Connect(function() cfg.dir = -1; render() end)
-    right.MouseButton1Click:Connect(function() cfg.dir = 1; render() end)
+    left.MouseButton1Click:Connect(function() set(-1); render() end)
+    right.MouseButton1Click:Connect(function() set(1); render() end)
     render()
 end
 
--- switch geser
-local function switchRow(order, name, get, set)
-    local card = makeCard(order, 38)
+local function switchRow(parent, order, name, get, set)
+    local card = makeCard(parent, order, 38)
     local lab = mkLabel(card, name, 12, C.text, Enum.Font.GothamMedium)
     lab.Position = UDim2.new(0, 12, 0, 0)
     lab.Size = UDim2.new(1, -70, 1, 0)
@@ -576,14 +668,52 @@ local function switchRow(order, name, get, set)
     render(false)
 end
 
-switchRow(8, "Anti AFK",
+-- isi tab PLANT
+stepper(pagePlant, 1, "Slot seed",
+    function() return cfg.slot end,
+    function(v) cfg.slot = v; table.clear(idCache) end,
+    2, 9, 1)
+stepper(pagePlant, 2, "Tile ke bawah",
+    function() return cfg.down end,
+    function(v) cfg.down = v end,
+    0, 5, 1)
+stepper(pagePlant, 3, "Jeda tanam",
+    function() return cfg.placeCd end,
+    function(v) cfg.placeCd = v end,
+    0.05, 1, 0.01, 2)
+stepper(pagePlant, 4, "Turun plat",
+    function() return cfg.drops end,
+    function(v) cfg.drops = v end,
+    1, 6, 1)
+segment(pagePlant, 5, "Mulai ke",
+    function() return cfg.dir end,
+    function(v) cfg.dir = v end)
+
+-- isi tab HARVEST
+stepper(pageHarv, 1, "Tile ke bawah",
+    function() return cfg.hDown end,
+    function(v) cfg.hDown = v end,
+    0, 5, 1)
+stepper(pageHarv, 2, "Jeda pukul",
+    function() return cfg.hitCd end,
+    function(v) cfg.hitCd = v end,
+    0.05, 1, 0.01, 2)
+stepper(pageHarv, 3, "Turun plat",
+    function() return cfg.hDrops end,
+    function(v) cfg.hDrops = v end,
+    1, 6, 1)
+segment(pageHarv, 4, "Mulai ke",
+    function() return cfg.hDir end,
+    function(v) cfg.hDir = v end)
+
+-- pengaturan bersama
+switchRow(body, 6, "Anti AFK",
     function() return cfg.antiAfk end,
     function(v) cfg.antiAfk = v end)
-switchRow(9, "Panel hilang saat jalan",
+switchRow(body, 7, "Panel hilang saat jalan",
     function() return cfg.hidePanel end,
     function(v) cfg.hidePanel = v end)
 
--- tombol START besar
 local startBtn = Instance.new("TextButton")
 startBtn.LayoutOrder = 10
 startBtn.Size = UDim2.new(1, 0, 0, 46)
@@ -631,10 +761,11 @@ floatStart.TextSize = 15
 floatStart.Font = Enum.Font.GothamBlack
 floatStart.Parent = topHolder
 
--- tombol MENU kecil di kiri
+-- tombol MENU di pojok kanan atas
 local menuBtn = Instance.new("TextButton")
 menuBtn.Size = UDim2.new(0, 58, 0, 34)
-menuBtn.Position = UDim2.new(0, 8, 0.45, 0)
+menuBtn.AnchorPoint = Vector2.new(1, 0)
+menuBtn.Position = UDim2.new(1, -12, 0, 8)
 menuBtn.BackgroundColor3 = C.bg
 menuBtn.BackgroundTransparency = 0.1
 menuBtn.AutoButtonColor = false
@@ -648,7 +779,7 @@ menuBtn.Parent = gui
 corner(menuBtn, 17)
 stroke(menuBtn, C.accent, 1.5, 0.2)
 
--- geser panel lewat header (aman untuk HP)
+-- geser panel lewat header
 local dragging, dragStart, startPos = false, nil, nil
 header.InputBegan:Connect(function(input)
     if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
@@ -667,7 +798,6 @@ local dragConn = UIS.InputChanged:Connect(function(input)
     end
 end)
 
--- minimize
 local minimized = false
 minBtn.MouseButton1Click:Connect(function()
     minimized = not minimized
@@ -676,17 +806,53 @@ minBtn.MouseButton1Click:Connect(function()
     minBtn.Text = minimized and "+" or "–"
 end)
 
+-- warna tombol START mengikuti tab dan status
+local function paintStart()
+    local c1, c2
+    if running_ui then
+        c1, c2 = C.err, C.err2
+    elseif cfg.mode == "harvest" then
+        c1, c2 = C.harv, C.harv2
+    else
+        c1, c2 = C.ok, C.ok2
+    end
+    local seq = ColorSequence.new(c1, c2)
+    startGrad.Color = seq
+    topGrad.Color = seq
+end
+
 local function setRunningUI(on)
     running_ui = on
     floatStart.Text = on and "STOP" or "START"
     startBtn.Text = on and "STOP" or "START"
-    local c1 = on and C.err or C.ok
-    local c2 = on and C.err2 or C.ok2
-    local seq = ColorSequence.new(c1, c2)
-    startGrad.Color = seq
-    topGrad.Color = seq
     floatDot.BackgroundTransparency = on and 0 or 0.3
+    paintStart()
 end
+
+local function renderTabs()
+    local isH = cfg.mode == "harvest"
+    pagePlant.Visible = not isH
+    pageHarv.Visible = isH
+    local function paint(b, active, col)
+        tween(b, { BackgroundColor3 = active and col or C.card2 })
+        b.TextColor3 = active and Color3.new(1, 1, 1) or C.muted
+    end
+    paint(tabPlant, not isH, C.accent)
+    paint(tabHarv, isH, C.harv)
+    statsText.Text = isH and "Baris 0   •   Pukul 0   •   Panen 0" or "Baris 0   •   Kirim 0"
+    lastStatsKey = ""
+    paintStart()
+end
+tabPlant.MouseButton1Click:Connect(function()
+    if running then return end
+    cfg.mode = "plant"
+    renderTabs()
+end)
+tabHarv.MouseButton1Click:Connect(function()
+    if running then return end
+    cfg.mode = "harvest"
+    renderTabs()
+end)
 
 -- ===== KONTROL =====
 local function stop(reason)
@@ -698,7 +864,6 @@ local function stop(reason)
     setStatus(reason or "Berhenti", C.warn)
 end
 
--- worker bisa minta berhenti (misalnya seed habis)
 local watchConn = RunService.Heartbeat:Connect(function()
     if getgenv().AP_STOP_REASON then
         local r = getgenv().AP_STOP_REASON
@@ -707,12 +872,18 @@ local watchConn = RunService.Heartbeat:Connect(function()
     end
 end)
 
-local function plantRow(rowNo)
+local function needsBrake(tx)
+    if not BC.InBounds(tx, rowTy) or tries[tx] ~= nil then return false end
+    if runMode == "harvest" then return ready[tx .. "," .. rowTy] == true end
+    return not occupied(tx, rowTy)
+end
+
+local function workRow(rowNo)
     local cx, cy = myCell()
     if not cx then stop("Karakter tidak ada") return false end
-    rowTy = cy - cfg.down
+    rowTy = cy - modeDown()
     table.clear(tries)
-    setStatus("Menanam baris " .. rowNo)
+    setStatus((runMode == "harvest" and "Memanen baris " or "Menanam baris ") .. rowNo)
     if math.abs(rowTy - cy) > getRange() then
         setStatus("Tile ke bawah melebihi jangkauan (" .. getRange() .. ")", C.warn)
     end
@@ -728,9 +899,8 @@ local function plantRow(rowNo)
             lastX, lastMoveT = cx, now
         end
 
-        -- rem: berhenti hanya kalau tile di batas belakang jangkauan belum pernah dicoba
-        local tx = cx - curDir * getRange()
-        local braking = BC.InBounds(tx, rowTy) and not occupied(tx, rowTy) and tries[tx] == nil
+        -- rem: berhenti hanya kalau target di batas belakang jangkauan belum pernah dicoba
+        local braking = needsBrake(cx - curDir * getRange())
         if braking then
             setMove(0, false)
             lastMoveT = now
@@ -751,15 +921,15 @@ local function plantRow(rowNo)
     setMove(0, false)
     if not running then return false end
 
-    -- tuntaskan tile yang masih kosong di sekitar ujung baris
+    -- tuntaskan target yang masih tersisa di sekitar ujung baris
     setStatus("Merapikan ujung baris " .. rowNo)
     local t0 = os.clock()
-    while running and os.clock() - t0 < 2.5 do
+    local limit = (runMode == "harvest") and 4 or 2.5
+    while running and os.clock() - t0 < limit do
         local c = myCell()
         if not c then break end
         scanTrees()
-        local x = findTarget(c)
-        if not x then break end
+        if not pendingTarget(c) then break end
         setStats(rowNo)
         task.wait(0.05)
     end
@@ -802,9 +972,11 @@ local function start()
         setStatus("Modul game tidak ditemukan", C.err)
         return
     end
+    runMode = cfg.mode
     running = true
-    curDir = cfg.dir
-    sent = 0
+    curDir = (runMode == "harvest") and cfg.hDir or cfg.dir
+    sent, hits, harvested = 0, 0, 0
+    table.clear(pendingH)
     lastStatsKey = ""
     getgenv().AP_STOP_REASON = nil
     setRunningUI(true)
@@ -812,7 +984,7 @@ local function start()
     if cfg.hidePanel then root.Visible = false end
 
     task.spawn(function()
-        if not getItemId() then
+        if runMode == "plant" and not getItemId() then
             stop("Slot " .. cfg.slot .. " kosong, isi seed atau ganti slot")
             return
         end
@@ -820,14 +992,17 @@ local function start()
 
         local rowNo = 1
         while running do
-            if not plantRow(rowNo) then return end
+            if not workRow(rowNo) then return end
 
             rowTy = nil
-            for i = 1, cfg.drops do
+            for i = 1, modeDrops() do
                 if not running then return end
-                setStatus("Turun plat " .. i .. "/" .. cfg.drops)
+                setStatus("Turun plat " .. i .. "/" .. modeDrops())
                 if not dropOnce() then
-                    if running then stop("Selesai " .. rowNo .. " baris (tidak ada plat lagi)") end
+                    if running then
+                        local extra = (runMode == "harvest") and (", panen " .. harvested) or ""
+                        stop("Selesai " .. rowNo .. " baris" .. extra .. " (tidak ada plat lagi)")
+                    end
                     return
                 end
             end
@@ -862,6 +1037,7 @@ closeBtn.MouseButton1Click:Connect(function()
     getgenv().AP_LOADED = nil
 end)
 
+renderTabs()
 setRunningUI(false)
 if not (BC and WG and BA) then
     setStatus("Modul game tidak ditemukan", C.err)
