@@ -632,6 +632,8 @@ floatStart.Font = Enum.Font.GothamBlack
 floatStart.Parent = topHolder
 
 -- tombol MENU kecil di kiri
+local menuBtn = Instance.new("TextButton")
+menuBtn.Size = UDim2.new(0, 58, 0, 34)
 menuBtn.AnchorPoint = Vector2.new(1, 0)
 menuBtn.Position = UDim2.new(1, -12, 0, 8)
 menuBtn.BackgroundColor3 = C.bg
