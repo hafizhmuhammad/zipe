@@ -1,4 +1,4 @@
--- AUTO PLANT BLOXTOPIA MOBILE + ANTI AFK - versi CHICKEN FLOW
+-- AUTO PLANT BLOXTOPIA TURBO (remote instan, tanpa kursor) - UI MODERN
 if getgenv().AP_LOADED then
     warn("[AutoPlant] Sudah jalan, tekan X di panel lalu jalankan ulang.")
     return
@@ -6,33 +6,39 @@ end
 getgenv().AP_LOADED = true
 
 local Players = game:GetService("Players")
-local VIM = game:GetService("VirtualInputManager")
-local VirtualUser = game:GetService("VirtualUser")
-local GuiService = game:GetService("GuiService")
+local RS = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
 local UIS = game:GetService("UserInputService")
+local TweenService = game:GetService("TweenService")
+local Workspace = game:GetService("Workspace")
+local VirtualUser = game:GetService("VirtualUser")
+local VIM
+pcall(function() VIM = game:GetService("VirtualInputManager") end)
 local player = Players.LocalPlayer
 
-local isMobile = UIS.TouchEnabled and not UIS.KeyboardEnabled
+-- modul game
+local BC, WG, BA
+pcall(function() BC = require(RS:WaitForChild("BlockConfig", 5)) end)
+pcall(function() WG = require(RS:WaitForChild("WorldGrid", 5)) end)
+pcall(function() BA = RS:WaitForChild("BlockAction", 5) end)
 
 local cfg = {
-    slot = 2,
-    dir = 1,
-    tile = nil,
-    interval = 0.15,
-    down = 2,                  -- tanam berapa tile ke bawah dari karakter (Chicken Flow = 2)
-    lead = 0,                  -- titik tanam berapa tile di depan karakter
-    drops = 2,                 -- turun berapa plat tiap selesai baris
-    hotkey = Enum.KeyCode.Z,
-    hideKey = Enum.KeyCode.X,
-    useMoveApi = isMobile,
-    useTouch = isMobile,
+    slot = 2,            -- slot hotbar berisi seed (2-9)
+    dir = 1,             -- 1 = mulai ke kanan, -1 = mulai ke kiri
+    down = 2,            -- tanam berapa tile ke bawah dari karakter (Chicken Flow = 2)
+    drops = 2,           -- turun berapa plat tiap selesai baris
+    placeCd = 0.10,      -- jeda minimum antar perintah tanam (detik)
     antiAfk = true,
     hidePanel = true,
+    hotkey = Enum.KeyCode.Z,
+    hideKey = Enum.KeyCode.X,
 }
+local MAX_TRIES, RETRY_GAP = 3, 0.4
+
 local running = false
 local curDir = 1
-local lastPlantT = 0
+local rowTy = nil
+local sent = 0
 
 local numKeys = {
     Enum.KeyCode.One, Enum.KeyCode.Two, Enum.KeyCode.Three,
@@ -41,129 +47,243 @@ local numKeys = {
 }
 
 -- ===== ANTI AFK =====
-player.Idled:Connect(function()
-    if cfg.antiAfk then
-        pcall(function()
-            VirtualUser:CaptureController()
-            VirtualUser:ClickButton2(Vector2.new())
-        end)
-    end
-end)
-
+local function pokeAfk()
+    if not cfg.antiAfk then return end
+    pcall(function()
+        VirtualUser:CaptureController()
+        VirtualUser:ClickButton2(Vector2.new())
+    end)
+end
+local idledConn = player.Idled:Connect(pokeAfk)
 task.spawn(function()
     while getgenv().AP_LOADED do
         task.wait(45)
-        if cfg.antiAfk then
-            pcall(function()
-                VirtualUser:CaptureController()
-                VirtualUser:ClickButton2(Vector2.new())
-            end)
-        end
+        pokeAfk()
     end
 end)
 
--- ===== INPUT =====
-local function keyDown(kc) VIM:SendKeyEvent(true, kc, false, game) end
-local function keyUp(kc) VIM:SendKeyEvent(false, kc, false, game) end
+-- ===== GERAK =====
+local held = {}
+local moveX, moveDown = 0, false
 
-local function tap(kc)
-    keyDown(kc)
-    task.wait(0.05)
-    keyUp(kc)
+local function setKey(kc, on)
+    if (held[kc] or false) == on then return end
+    if on and UIS:GetFocusedTextBox() then return end
+    held[kc] = on
+    if VIM then pcall(function() VIM:SendKeyEvent(on, kc, false, game) end) end
 end
 
-local moveVec = nil
+local function setMove(x, down)
+    moveX, moveDown = x, down
+    setKey(Enum.KeyCode.D, x == 1 and not down)
+    setKey(Enum.KeyCode.A, x == -1 and not down)
+    setKey(Enum.KeyCode.S, down)
+end
+
 RunService:BindToRenderStep("AP_Move", Enum.RenderPriority.Last.Value + 1, function()
-    if moveVec then
-        local char = player.Character
-        local hum = char and char:FindFirstChildOfClass("Humanoid")
-        if hum then hum:Move(moveVec, true) end
+    if moveX == 0 and not moveDown then return end
+    local char = player.Character
+    local hum = char and char:FindFirstChildOfClass("Humanoid")
+    if not hum then return end
+    if moveDown then
+        hum:Move(Vector3.new(0, 0, 1), true)
+    else
+        hum:Move(Vector3.new(moveX, 0, 0), false)
+        player:SetAttribute("Facing2DLocal", moveX)
     end
 end)
 
-local function moveOn(kind, sign)
-    if cfg.useMoveApi then
-        moveVec = (kind == "H") and Vector3.new(sign, 0, 0) or Vector3.new(0, 0, 1)
-    else
-        if kind == "H" then
-            keyDown(sign == 1 and Enum.KeyCode.D or Enum.KeyCode.A)
-        else
-            keyDown(Enum.KeyCode.S)
+local function myCell()
+    local char = player.Character
+    local hrp = char and char:FindFirstChild("HumanoidRootPart")
+    local hum = char and char:FindFirstChildOfClass("Humanoid")
+    if not (BC and hrp and hum and hum.Health > 0) then return nil end
+    local cx, cy = BC.WorldToCell(hrp.Position.X, hrp.Position.Y)
+    return cx, cy, hrp
+end
+
+local function getRange()
+    local base = (BC and BC.ActionRange) or 2
+    local bonus = math.clamp(tonumber(player:GetAttribute("HitRangeBonus")) or 0, 0, 3)
+    return math.clamp(base + bonus, 1, 5)
+end
+
+-- ===== ITEM & TILE =====
+local idCache = {}
+
+local function hotbarId(slot)
+    local raw = player:GetAttribute("HotbarSlots")
+    if typeof(raw) == "string" and raw ~= "" then
+        local idx = 1
+        for item in string.gmatch(raw .. ",", "([^,]*),") do
+            if idx == slot - 1 then return (item ~= "") and item or nil end
+            idx += 1
+        end
+    end
+    return nil
+end
+
+local function tapSlot()
+    if not VIM then return end
+    pcall(function()
+        VIM:SendKeyEvent(true, numKeys[cfg.slot], false, game)
+        task.wait(0.05)
+        VIM:SendKeyEvent(false, numKeys[cfg.slot], false, game)
+    end)
+end
+
+local function getItemId()
+    local raw = player:GetAttribute("HotbarSlots")
+    if typeof(raw) == "string" and raw ~= "" then
+        local id = hotbarId(cfg.slot)
+        if id then idCache[cfg.slot] = id end
+        return id -- nil = slot kosong / habis
+    end
+    if idCache[cfg.slot] then return idCache[cfg.slot] end
+    tapSlot()
+    task.wait(0.15)
+    local held2 = player:GetAttribute("HotbarItem")
+    if player:GetAttribute("HotbarTool") == "Item" and held2 then
+        idCache[cfg.slot] = held2
+        return held2
+    end
+    return nil
+end
+
+-- pohon/seed yang sudah tertanam ada di Workspace.Trees
+local trees, lastTreeScan = {}, 0
+local function scanTrees()
+    local now = os.clock()
+    if now - lastTreeScan < 0.1 then return end
+    lastTreeScan = now
+    table.clear(trees)
+    local f = Workspace:FindFirstChild("Trees")
+    if not f then return end
+    for _, t in ipairs(f:GetChildren()) do
+        local gx, gy = t:GetAttribute("GX"), t:GetAttribute("GY")
+        if typeof(gx) == "number" and typeof(gy) == "number" then
+            trees[gx .. "," .. gy] = true
         end
     end
 end
 
-local function moveOff()
-    moveVec = nil
-    for _, k in ipairs({Enum.KeyCode.D, Enum.KeyCode.A, Enum.KeyCode.S}) do keyUp(k) end
+local function occupied(x, y)
+    if WG.get(x, y, false) ~= nil then return true end
+    return trees[x .. "," .. y] == true
 end
 
-local function click(x, y)
-    local vp = workspace.CurrentCamera.ViewportSize
-    if x < vp.X * 0.01 or x > vp.X * 0.99 then return end
-    if y < vp.Y * 0.1 or y > vp.Y * 0.95 then return end
-    if x > vp.X * 0.75 and y < vp.Y * 0.3 then return end
-    y = y + GuiService:GetGuiInset().Y
-    if cfg.useTouch then
-        VIM:SendTouchEvent(1, 0, x, y)
-        task.wait(0.05)
-        VIM:SendTouchEvent(1, 2, x, y)
-    else
-        VIM:SendMouseMoveEvent(x, y, game)
-        task.wait(0.02)
-        VIM:SendMouseButtonEvent(x, y, 0, true, game, 0)
-        task.wait(0.04)
-        VIM:SendMouseButtonEvent(x, y, 0, false, game, 0)
+local tries = {}
+
+-- cari tile kosong di jangkauan, tile paling belakang dulu supaya tidak ada yang tertinggal
+local function findTarget(cx)
+    local range = getRange()
+    local now = os.clock()
+    local waitingX = nil
+    for i = 0, 2 * range do
+        local x = cx - curDir * range + curDir * i
+        if BC.InBounds(x, rowTy) and not occupied(x, rowTy) then
+            local t = tries[x]
+            if not t then return x, true end
+            if t.n < MAX_TRIES then
+                if now - t.t >= RETRY_GAP then return x, true end
+                waitingX = waitingX or x
+            end
+        end
     end
+    return waitingX, false
 end
 
--- ===== WORLD =====
-local function getRoot()
-    local char = player.Character
-    local root = char and char:FindFirstChild("HumanoidRootPart")
-    local hum = char and char:FindFirstChildOfClass("Humanoid")
-    if root and hum and hum.Health > 0 then return root, hum end
-end
-
-local function getRight()
-    local r = workspace.CurrentCamera.CFrame.RightVector
-    r = Vector3.new(r.X, 0, r.Z)
-    if r.Magnitude < 0.01 then r = Vector3.new(1, 0, 0) end
-    return r.Unit * curDir
-end
-
-local function detectTile()
-    local root = getRoot()
-    if not root then return 4 end
-    local counts = {}
-    pcall(function()
-        local params = OverlapParams.new()
-        params.FilterType = Enum.RaycastFilterType.Exclude
-        params.FilterDescendantsInstances = {player.Character}
-        for _, p in ipairs(workspace:GetPartBoundsInRadius(root.Position, 80, params)) do
-            if p:IsA("BasePart") then
-                for _, s in ipairs({p.Size.X, p.Size.Y}) do
-                    local r = math.floor(s * 2 + 0.5) / 2
-                    if r >= 1.5 and r <= 12 then
-                        counts[r] = (counts[r] or 0) + 1
-                    end
+local function startWorker()
+    task.spawn(function()
+        while running do
+            local cx = myCell()
+            if cx and rowTy then
+                scanTrees()
+                local itemId = getItemId()
+                if not itemId then
+                    getgenv().AP_STOP_REASON = "Seed di slot " .. cfg.slot .. " habis / kosong"
+                    running = false
+                    break
                 end
+                local x, ready = findTarget(cx)
+                if x and ready then
+                    local t = tries[x] or { n = 0, t = 0 }
+                    t.n += 1
+                    t.t = os.clock()
+                    tries[x] = t
+                    sent += 1
+                    pcall(function() BA:FireServer("Place", x, rowTy, itemId) end)
+                    task.wait(cfg.placeCd)
+                else
+                    RunService.Heartbeat:Wait()
+                end
+            else
+                RunService.Heartbeat:Wait()
             end
         end
     end)
-    local best, bestN = 4, 0
-    for size, n in pairs(counts) do
-        if n > bestN then best, bestN = size, n end
-    end
-    return best
 end
 
--- posisi dunia tile tanam: k tile ke samping dari karakter, lalu cfg.down tile ke bawah
-local function plantPos(base, right, k, tile)
-    return base + right * (k * tile) + Vector3.new(0, -cfg.down * tile, 0)
+-- =====================================================================
+-- ===== UI MODERN =====
+-- =====================================================================
+local C = {
+    bg      = Color3.fromRGB(15, 17, 26),
+    bg2     = Color3.fromRGB(11, 13, 20),
+    card    = Color3.fromRGB(26, 29, 43),
+    card2   = Color3.fromRGB(36, 40, 58),
+    text    = Color3.fromRGB(236, 239, 250),
+    muted   = Color3.fromRGB(139, 147, 176),
+    accent  = Color3.fromRGB(124, 92, 255),
+    accent2 = Color3.fromRGB(56, 189, 248),
+    ok      = Color3.fromRGB(34, 197, 94),
+    ok2     = Color3.fromRGB(20, 184, 166),
+    warn    = Color3.fromRGB(250, 189, 47),
+    err     = Color3.fromRGB(239, 68, 68),
+    err2    = Color3.fromRGB(244, 114, 80),
+}
+
+local function tween(obj, props, t)
+    TweenService:Create(obj, TweenInfo.new(t or 0.16, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), props):Play()
 end
 
--- ===== GUI =====
+local function corner(obj, r)
+    local c = Instance.new("UICorner")
+    c.CornerRadius = UDim.new(0, r)
+    c.Parent = obj
+    return c
+end
+
+local function gradient(obj, c1, c2, rot)
+    local g = Instance.new("UIGradient")
+    g.Color = ColorSequence.new(c1, c2)
+    g.Rotation = rot or 0
+    g.Parent = obj
+    return g
+end
+
+local function stroke(obj, color, thick, transp)
+    local s = Instance.new("UIStroke")
+    s.Color = color
+    s.Thickness = thick or 1
+    s.Transparency = transp or 0
+    s.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+    s.Parent = obj
+    return s
+end
+
+local function mkLabel(parent, text, size, color, font, xAlign)
+    local l = Instance.new("TextLabel")
+    l.BackgroundTransparency = 1
+    l.Text = text
+    l.TextSize = size
+    l.TextColor3 = color
+    l.Font = font or Enum.Font.GothamMedium
+    l.TextXAlignment = xAlign or Enum.TextXAlignment.Left
+    l.Parent = parent
+    return l
+end
+
 local gui = Instance.new("ScreenGui")
 gui.Name = "AutoPlantGui"
 gui.ResetOnSpawn = false
@@ -171,332 +291,499 @@ gui.DisplayOrder = 999
 pcall(function() gui.Parent = game:GetService("CoreGui") end)
 if not gui.Parent then gui.Parent = player:WaitForChild("PlayerGui") end
 
-local FULL_H, MIN_H = 322, 28
-local frame = Instance.new("Frame")
-frame.Size = UDim2.new(0, 190, 0, FULL_H)
-frame.Position = UDim2.new(0, 70, 0.05, 0)
-frame.BackgroundColor3 = Color3.fromRGB(25, 25, 30)
-frame.BackgroundTransparency = 0.08
-frame.BorderSizePixel = 0
-frame.Active = true
-frame.Draggable = true
-frame.ClipsDescendants = true
-frame.Parent = gui
-Instance.new("UICorner", frame).CornerRadius = UDim.new(0, 8)
+-- panel utama (tinggi otomatis, tidak akan terpotong)
+local root = Instance.new("Frame")
+root.Name = "Root"
+root.Size = UDim2.new(0, 244, 0, 0)
+root.AutomaticSize = Enum.AutomaticSize.Y
+root.Position = UDim2.new(0, 70, 0.06, 0)
+root.BackgroundColor3 = C.bg
+root.BorderSizePixel = 0
+root.Parent = gui
+corner(root, 16)
+gradient(root, C.bg, C.bg2, 90)
+local rootStroke = stroke(root, C.accent, 1.5, 0.35)
+gradient(rootStroke, C.accent, C.accent2, 45)
 
-local title = Instance.new("TextLabel")
-title.Size = UDim2.new(1, -60, 0, MIN_H)
-title.Position = UDim2.new(0, 8, 0, 0)
-title.BackgroundTransparency = 1
-title.TextColor3 = Color3.new(1, 1, 1)
-title.Font = Enum.Font.GothamBold
-title.TextSize = 12
-title.TextXAlignment = Enum.TextXAlignment.Left
-title.Text = "AUTO PLANT CHICKEN FLOW"
-title.Parent = frame
+local rootLayout = Instance.new("UIListLayout")
+rootLayout.SortOrder = Enum.SortOrder.LayoutOrder
+rootLayout.Parent = root
 
-local function smallBtn(text, xOff, color)
+-- header
+local header = Instance.new("Frame")
+header.LayoutOrder = 1
+header.Size = UDim2.new(1, 0, 0, 52)
+header.BackgroundTransparency = 1
+header.Parent = root
+
+local logo = Instance.new("Frame")
+logo.Size = UDim2.new(0, 32, 0, 32)
+logo.Position = UDim2.new(0, 12, 0, 10)
+logo.BackgroundColor3 = C.accent
+logo.BorderSizePixel = 0
+logo.Parent = header
+corner(logo, 10)
+gradient(logo, C.accent, C.accent2, 45)
+local logoText = mkLabel(logo, "AP", 13, Color3.new(1, 1, 1), Enum.Font.GothamBlack, Enum.TextXAlignment.Center)
+logoText.Size = UDim2.new(1, 0, 1, 0)
+
+local titleL = mkLabel(header, "AUTO PLANT", 15, C.text, Enum.Font.GothamBlack)
+titleL.Position = UDim2.new(0, 52, 0, 8)
+titleL.Size = UDim2.new(0, 120, 0, 18)
+local subL = mkLabel(header, "TURBO  •  Chicken Flow", 10, C.muted, Enum.Font.GothamMedium)
+subL.Position = UDim2.new(0, 52, 0, 27)
+subL.Size = UDim2.new(0, 130, 0, 14)
+
+local function headBtn(text, xOff, hover)
     local b = Instance.new("TextButton")
-    b.Size = UDim2.new(0, 24, 0, 22)
-    b.Position = UDim2.new(1, xOff, 0, 3)
-    b.BackgroundColor3 = color
-    b.TextColor3 = Color3.new(1, 1, 1)
-    b.Font = Enum.Font.GothamBold
-    b.TextSize = 12
+    b.Size = UDim2.new(0, 28, 0, 28)
+    b.Position = UDim2.new(1, xOff, 0, 12)
+    b.BackgroundColor3 = C.card2
+    b.AutoButtonColor = false
     b.Text = text
-    b.Parent = frame
-    Instance.new("UICorner", b).CornerRadius = UDim.new(0, 5)
+    b.TextColor3 = C.text
+    b.TextSize = 14
+    b.Font = Enum.Font.GothamBold
+    b.Parent = header
+    corner(b, 9)
+    b.MouseEnter:Connect(function() tween(b, { BackgroundColor3 = hover }) end)
+    b.MouseLeave:Connect(function() tween(b, { BackgroundColor3 = C.card2 }) end)
     return b
 end
-local minBtn = smallBtn("—", -56, Color3.fromRGB(70, 70, 85))
-local closeBtn = smallBtn("X", -28, Color3.fromRGB(150, 50, 50))
+local minBtn = headBtn("–", -70, C.accent)
+local closeBtn = headBtn("X", -38, C.err)
 
-local content = Instance.new("Frame")
-content.Size = UDim2.new(1, 0, 1, -MIN_H)
-content.Position = UDim2.new(0, 0, 0, MIN_H)
-content.BackgroundTransparency = 1
-content.Parent = frame
+local accentLine = Instance.new("Frame")
+accentLine.LayoutOrder = 2
+accentLine.Size = UDim2.new(1, -24, 0, 2)
+accentLine.BackgroundColor3 = C.accent
+accentLine.BorderSizePixel = 0
+accentLine.Parent = root
+gradient(accentLine, C.accent, C.accent2, 0)
+-- beri jarak kiri-kanan untuk garis
+local linePad = Instance.new("UIPadding")
+linePad.Parent = accentLine
 
-local status = Instance.new("TextLabel")
-status.Size = UDim2.new(1, -10, 0, 20)
-status.Position = UDim2.new(0, 5, 0, 2)
-status.BackgroundTransparency = 1
-status.TextColor3 = Color3.fromRGB(255, 200, 80)
-status.Font = Enum.Font.GothamBold
-status.TextSize = 12
-status.Text = "Status: siap"
-status.Parent = content
+-- isi panel
+local body = Instance.new("Frame")
+body.LayoutOrder = 3
+body.Size = UDim2.new(1, 0, 0, 0)
+body.AutomaticSize = Enum.AutomaticSize.Y
+body.BackgroundTransparency = 1
+body.Parent = root
+local bodyPad = Instance.new("UIPadding")
+bodyPad.PaddingTop = UDim.new(0, 12)
+bodyPad.PaddingBottom = UDim.new(0, 14)
+bodyPad.PaddingLeft = UDim.new(0, 12)
+bodyPad.PaddingRight = UDim.new(0, 12)
+bodyPad.Parent = body
+local bodyLayout = Instance.new("UIListLayout")
+bodyLayout.SortOrder = Enum.SortOrder.LayoutOrder
+bodyLayout.Padding = UDim.new(0, 8)
+bodyLayout.Parent = body
 
-local function row(name, y, init, onChange)
-    local l = Instance.new("TextLabel")
-    l.Size = UDim2.new(0.58, 0, 0, 22)
-    l.Position = UDim2.new(0, 10, 0, y)
-    l.BackgroundTransparency = 1
-    l.TextColor3 = Color3.new(1, 1, 1)
-    l.Font = Enum.Font.GothamBold
-    l.TextSize = 12
-    l.TextXAlignment = Enum.TextXAlignment.Left
-    l.Text = name
-    l.Parent = content
-    local b = Instance.new("TextBox")
-    b.Size = UDim2.new(0.28, 0, 0, 22)
-    b.Position = UDim2.new(0.68, 0, 0, y)
-    b.BackgroundColor3 = Color3.fromRGB(50, 50, 60)
-    b.TextColor3 = Color3.new(1, 1, 1)
-    b.Font = Enum.Font.Gotham
-    b.TextSize = 12
-    b.Text = init
-    b.ClearTextOnFocus = false
-    b.Parent = content
-    Instance.new("UICorner", b).CornerRadius = UDim.new(0, 5)
-    b.FocusLost:Connect(function() b.Text = onChange(b.Text) end)
-    return b
+-- status pill
+local pill = Instance.new("Frame")
+pill.LayoutOrder = 1
+pill.Size = UDim2.new(1, 0, 0, 34)
+pill.BackgroundColor3 = C.card
+pill.BorderSizePixel = 0
+pill.Parent = body
+corner(pill, 17)
+stroke(pill, C.card2, 1, 0)
+
+local dot = Instance.new("Frame")
+dot.Size = UDim2.new(0, 10, 0, 10)
+dot.Position = UDim2.new(0, 14, 0.5, -5)
+dot.BackgroundColor3 = C.warn
+dot.BorderSizePixel = 0
+dot.Parent = pill
+corner(dot, 5)
+
+local statusText = mkLabel(pill, "Siap digunakan", 12, C.text, Enum.Font.GothamBold)
+statusText.Position = UDim2.new(0, 32, 0, 0)
+statusText.Size = UDim2.new(1, -42, 1, 0)
+statusText.TextTruncate = Enum.TextTruncate.AtEnd
+
+local statsText = mkLabel(body, "Baris 0   •   Kirim 0", 11, C.muted, Enum.Font.GothamMedium, Enum.TextXAlignment.Center)
+statsText.LayoutOrder = 2
+statsText.Size = UDim2.new(1, 0, 0, 14)
+
+local lastDotCol = C.warn
+local running_ui = false
+local function setStatus(t, col)
+    statusText.Text = t
+    local c = col or (running_ui and C.ok or C.warn)
+    if c ~= lastDotCol then
+        lastDotCol = c
+        tween(dot, { BackgroundColor3 = c }, 0.2)
+    end
 end
 
-row("Slot seed", 28, "2", function(t)
-    local n = tonumber(t)
-    if n then cfg.slot = math.clamp(math.floor(n), 1, 9) end
-    return tostring(cfg.slot)
-end)
-
-local tileBox = row("Tile", 54, "auto", function(t)
-    local n = tonumber(t)
-    if n then cfg.tile = math.clamp(n, 1, 12) return tostring(cfg.tile) end
-    cfg.tile = nil
-    return "auto"
-end)
-
-row("Jeda tanam (dtk)", 80, tostring(cfg.interval), function(t)
-    local n = tonumber(t)
-    if n then cfg.interval = math.clamp(n, 0.03, 2) end
-    return tostring(cfg.interval)
-end)
-
-row("Tile ke bawah", 106, tostring(cfg.down), function(t)
-    local n = tonumber(t)
-    if n then cfg.down = math.clamp(math.floor(n), 0, 6) end
-    return tostring(cfg.down)
-end)
-
-row("Maju (tile)", 132, tostring(cfg.lead), function(t)
-    local n = tonumber(t)
-    if n then cfg.lead = math.clamp(math.floor(n), -2, 4) end
-    return tostring(cfg.lead)
-end)
-
-row("Turun plat", 158, tostring(cfg.drops), function(t)
-    local n = tonumber(t)
-    if n then cfg.drops = math.clamp(math.floor(n), 1, 6) end
-    return tostring(cfg.drops)
-end)
-
-local function toggleBtn(y, getter, setter)
-    local b = Instance.new("TextButton")
-    b.Size = UDim2.new(1, -20, 0, 24)
-    b.Position = UDim2.new(0, 10, 0, y)
-    b.BackgroundColor3 = Color3.fromRGB(50, 50, 60)
-    b.TextColor3 = Color3.new(1, 1, 1)
-    b.Font = Enum.Font.Gotham
-    b.TextSize = 11
-    b.Parent = content
-    Instance.new("UICorner", b).CornerRadius = UDim.new(0, 5)
-    local function refresh() b.Text = getter() end
-    b.MouseButton1Click:Connect(function() setter() refresh() end)
-    refresh()
+local lastStatsKey = ""
+local function setStats(rowNo)
+    local key = rowNo .. ":" .. sent
+    if key == lastStatsKey then return end
+    lastStatsKey = key
+    statsText.Text = string.format("Baris %d   •   Kirim %d", rowNo, sent)
 end
 
-toggleBtn(188,
-    function() return "Mulai ke: " .. (cfg.dir == 1 and "KANAN" or "KIRI") end,
-    function() cfg.dir = -cfg.dir end)
-toggleBtn(214,
-    function() return "Gerak: " .. (cfg.useMoveApi and "MOVE (HP)" or "TOMBOL D/A/S") end,
-    function() cfg.useMoveApi = not cfg.useMoveApi end)
-toggleBtn(240,
-    function() return "Klik: " .. (cfg.useTouch and "SENTUH (HP)" or "MOUSE") end,
-    function() cfg.useTouch = not cfg.useTouch end)
-toggleBtn(266,
-    function() return "Anti AFK: " .. (cfg.antiAfk and "ON" or "OFF") end,
-    function() cfg.antiAfk = not cfg.antiAfk end)
-toggleBtn(292,
-    function() return "Panel hilang saat jalan: " .. (cfg.hidePanel and "ON" or "OFF") end,
-    function() cfg.hidePanel = not cfg.hidePanel end)
+local function makeCard(order, h)
+    local card = Instance.new("Frame")
+    card.LayoutOrder = order
+    card.Size = UDim2.new(1, 0, 0, h or 38)
+    card.BackgroundColor3 = C.card
+    card.BorderSizePixel = 0
+    card.Parent = body
+    corner(card, 11)
+    return card
+end
 
-local minimized = false
-minBtn.MouseButton1Click:Connect(function()
-    minimized = not minimized
-    content.Visible = not minimized
-    frame.Size = UDim2.new(0, 190, 0, minimized and MIN_H or FULL_H)
-    minBtn.Text = minimized and "+" or "—"
-end)
+-- baris angka dengan tombol - dan +
+local function stepper(order, name, get, set, minV, maxV, step, decimals)
+    local card = makeCard(order, 38)
+    local lab = mkLabel(card, name, 12, C.text, Enum.Font.GothamMedium)
+    lab.Position = UDim2.new(0, 12, 0, 0)
+    lab.Size = UDim2.new(0, 96, 1, 0)
 
--- tombol START/STOP di tengah atas layar (bisa digeser)
+    local function sbtn(txt, xOff)
+        local b = Instance.new("TextButton")
+        b.Size = UDim2.new(0, 28, 0, 26)
+        b.Position = UDim2.new(1, xOff, 0.5, -13)
+        b.BackgroundColor3 = C.card2
+        b.AutoButtonColor = false
+        b.Text = txt
+        b.TextColor3 = C.text
+        b.TextSize = 16
+        b.Font = Enum.Font.GothamBold
+        b.Parent = card
+        corner(b, 8)
+        b.MouseEnter:Connect(function() tween(b, { BackgroundColor3 = C.accent }) end)
+        b.MouseLeave:Connect(function() tween(b, { BackgroundColor3 = C.card2 }) end)
+        return b
+    end
+    local plus = sbtn("+", -38)
+    local minus = sbtn("–", -38 - 28 - 46 - 8)
+    local val = mkLabel(card, "", 13, C.accent2, Enum.Font.GothamBold, Enum.TextXAlignment.Center)
+    val.Position = UDim2.new(1, -38 - 46 - 4, 0, 0)
+    val.Size = UDim2.new(0, 46, 1, 0)
+
+    local function render()
+        local v = get()
+        val.Text = decimals and string.format("%." .. decimals .. "f", v) or tostring(v)
+    end
+    local function change(d)
+        local v = get() + d * step
+        if decimals then
+            local m = 10 ^ decimals
+            v = math.floor(v * m + 0.5) / m
+        end
+        set(math.clamp(v, minV, maxV))
+        render()
+    end
+    plus.MouseButton1Click:Connect(function() change(1) end)
+    minus.MouseButton1Click:Connect(function() change(-1) end)
+    render()
+end
+
+stepper(3, "Slot seed",
+    function() return cfg.slot end,
+    function(v) cfg.slot = v; table.clear(idCache) end,
+    2, 9, 1)
+stepper(4, "Tile ke bawah",
+    function() return cfg.down end,
+    function(v) cfg.down = v end,
+    0, 5, 1)
+stepper(5, "Jeda tanam",
+    function() return cfg.placeCd end,
+    function(v) cfg.placeCd = v end,
+    0.05, 1, 0.01, 2)
+stepper(6, "Turun plat",
+    function() return cfg.drops end,
+    function(v) cfg.drops = v end,
+    1, 6, 1)
+
+-- pilihan arah (segmented)
+do
+    local card = makeCard(7, 38)
+    local lab = mkLabel(card, "Mulai ke", 12, C.text, Enum.Font.GothamMedium)
+    lab.Position = UDim2.new(0, 12, 0, 0)
+    lab.Size = UDim2.new(0, 70, 1, 0)
+
+    local function seg(txt, xOff)
+        local b = Instance.new("TextButton")
+        b.Size = UDim2.new(0, 56, 0, 26)
+        b.Position = UDim2.new(1, xOff, 0.5, -13)
+        b.AutoButtonColor = false
+        b.Text = txt
+        b.TextSize = 11
+        b.Font = Enum.Font.GothamBold
+        b.Parent = card
+        corner(b, 8)
+        return b
+    end
+    local left = seg("KIRI", -12 - 56 - 4 - 56)
+    local right = seg("KANAN", -12 - 56)
+    local function render()
+        local function paint(b, active)
+            tween(b, { BackgroundColor3 = active and C.accent or C.card2 })
+            b.TextColor3 = active and Color3.new(1, 1, 1) or C.muted
+        end
+        paint(left, cfg.dir == -1)
+        paint(right, cfg.dir == 1)
+    end
+    left.MouseButton1Click:Connect(function() cfg.dir = -1; render() end)
+    right.MouseButton1Click:Connect(function() cfg.dir = 1; render() end)
+    render()
+end
+
+-- switch geser
+local function switchRow(order, name, get, set)
+    local card = makeCard(order, 38)
+    local lab = mkLabel(card, name, 12, C.text, Enum.Font.GothamMedium)
+    lab.Position = UDim2.new(0, 12, 0, 0)
+    lab.Size = UDim2.new(1, -70, 1, 0)
+
+    local track = Instance.new("TextButton")
+    track.Size = UDim2.new(0, 42, 0, 22)
+    track.Position = UDim2.new(1, -54, 0.5, -11)
+    track.AutoButtonColor = false
+    track.Text = ""
+    track.BorderSizePixel = 0
+    track.Parent = card
+    corner(track, 11)
+
+    local knob = Instance.new("Frame")
+    knob.Size = UDim2.new(0, 18, 0, 18)
+    knob.BackgroundColor3 = Color3.new(1, 1, 1)
+    knob.BorderSizePixel = 0
+    knob.Parent = track
+    corner(knob, 9)
+
+    local function render(anim)
+        local on = get()
+        local pos = on and UDim2.new(1, -20, 0.5, -9) or UDim2.new(0, 2, 0.5, -9)
+        local col = on and C.accent or C.card2
+        if anim then
+            tween(knob, { Position = pos })
+            tween(track, { BackgroundColor3 = col })
+        else
+            knob.Position = pos
+            track.BackgroundColor3 = col
+        end
+    end
+    track.MouseButton1Click:Connect(function() set(not get()); render(true) end)
+    render(false)
+end
+
+switchRow(8, "Anti AFK",
+    function() return cfg.antiAfk end,
+    function(v) cfg.antiAfk = v end)
+switchRow(9, "Panel hilang saat jalan",
+    function() return cfg.hidePanel end,
+    function(v) cfg.hidePanel = v end)
+
+-- tombol START besar
+local startBtn = Instance.new("TextButton")
+startBtn.LayoutOrder = 10
+startBtn.Size = UDim2.new(1, 0, 0, 46)
+startBtn.BackgroundColor3 = Color3.new(1, 1, 1)
+startBtn.AutoButtonColor = false
+startBtn.Text = "START"
+startBtn.TextColor3 = Color3.new(1, 1, 1)
+startBtn.TextSize = 16
+startBtn.Font = Enum.Font.GothamBlack
+startBtn.Parent = body
+corner(startBtn, 13)
+local startGrad = gradient(startBtn, C.ok, C.ok2, 0)
+
+local hintL = mkLabel(body, "Z = start/stop   •   X = tampil/sembunyi", 10, C.muted, Enum.Font.Gotham, Enum.TextXAlignment.Center)
+hintL.LayoutOrder = 11
+hintL.Size = UDim2.new(1, 0, 0, 12)
+
+-- tombol melayang: START/STOP pill di tengah atas
 local topHolder = Instance.new("Frame")
-topHolder.Size = UDim2.new(0, 96, 0, 40)
-topHolder.Position = UDim2.new(0.5, -48, 0, 6)
-topHolder.BackgroundTransparency = 1
+topHolder.Size = UDim2.new(0, 118, 0, 40)
+topHolder.Position = UDim2.new(0.5, -59, 0, 6)
+topHolder.BackgroundColor3 = Color3.new(1, 1, 1)
+topHolder.BorderSizePixel = 0
 topHolder.Active = true
 topHolder.Draggable = true
 topHolder.Parent = gui
+corner(topHolder, 20)
+local topGrad = gradient(topHolder, C.ok, C.ok2, 0)
+stroke(topHolder, Color3.new(1, 1, 1), 1.5, 0.7)
+
+local floatDot = Instance.new("Frame")
+floatDot.Size = UDim2.new(0, 10, 0, 10)
+floatDot.Position = UDim2.new(0, 16, 0.5, -5)
+floatDot.BackgroundColor3 = Color3.new(1, 1, 1)
+floatDot.BorderSizePixel = 0
+floatDot.Parent = topHolder
+corner(floatDot, 5)
 
 local floatStart = Instance.new("TextButton")
 floatStart.Size = UDim2.new(1, 0, 1, 0)
-floatStart.BackgroundColor3 = Color3.fromRGB(60, 160, 80)
-floatStart.BackgroundTransparency = 0.1
-floatStart.TextColor3 = Color3.new(1, 1, 1)
-floatStart.Font = Enum.Font.GothamBold
-floatStart.TextSize = 15
+floatStart.BackgroundTransparency = 1
 floatStart.Text = "START"
+floatStart.TextColor3 = Color3.new(1, 1, 1)
+floatStart.TextSize = 15
+floatStart.Font = Enum.Font.GothamBlack
 floatStart.Parent = topHolder
-Instance.new("UICorner", floatStart).CornerRadius = UDim.new(0, 10)
 
--- tombol MENU di kiri
-local menuBtn = Instance.new("TextButton")
-menuBtn.Size = UDim2.new(0, 52, 0, 40)
-menuBtn.Position = UDim2.new(0, 8, 0.4, 0)
-menuBtn.BackgroundColor3 = Color3.fromRGB(70, 70, 90)
-menuBtn.BackgroundTransparency = 0.15
-menuBtn.TextColor3 = Color3.new(1, 1, 1)
-menuBtn.Font = Enum.Font.GothamBold
-menuBtn.TextSize = 13
+-- tombol MENU kecil di kiri
+menuBtn.AnchorPoint = Vector2.new(1, 0)
+menuBtn.Position = UDim2.new(1, -12, 0, 8)
+menuBtn.BackgroundColor3 = C.bg
+menuBtn.BackgroundTransparency = 0.1
+menuBtn.AutoButtonColor = false
 menuBtn.Text = "MENU"
+menuBtn.TextColor3 = C.text
+menuBtn.TextSize = 12
+menuBtn.Font = Enum.Font.GothamBold
 menuBtn.Active = true
 menuBtn.Draggable = true
 menuBtn.Parent = gui
-Instance.new("UICorner", menuBtn).CornerRadius = UDim.new(0, 10)
+corner(menuBtn, 17)
+stroke(menuBtn, C.accent, 1.5, 0.2)
 
--- ===== LOGIKA =====
-local function setStatus(t) status.Text = "Status: " .. t end
+-- geser panel lewat header (aman untuk HP)
+local dragging, dragStart, startPos = false, nil, nil
+header.InputBegan:Connect(function(input)
+    if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+        dragging = true
+        dragStart = input.Position
+        startPos = root.Position
+        input.Changed:Connect(function()
+            if input.UserInputState == Enum.UserInputState.End then dragging = false end
+        end)
+    end
+end)
+local dragConn = UIS.InputChanged:Connect(function(input)
+    if dragging and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
+        local d = input.Position - dragStart
+        root.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + d.X, startPos.Y.Scale, startPos.Y.Offset + d.Y)
+    end
+end)
+
+-- minimize
+local minimized = false
+minBtn.MouseButton1Click:Connect(function()
+    minimized = not minimized
+    body.Visible = not minimized
+    accentLine.Visible = not minimized
+    minBtn.Text = minimized and "+" or "–"
+end)
 
 local function setRunningUI(on)
+    running_ui = on
     floatStart.Text = on and "STOP" or "START"
-    floatStart.BackgroundColor3 = on and Color3.fromRGB(190, 60, 60) or Color3.fromRGB(60, 160, 80)
+    startBtn.Text = on and "STOP" or "START"
+    local c1 = on and C.err or C.ok
+    local c2 = on and C.err2 or C.ok2
+    local seq = ColorSequence.new(c1, c2)
+    startGrad.Color = seq
+    topGrad.Color = seq
+    floatDot.BackgroundTransparency = on and 0 or 0.3
 end
 
+-- ===== KONTROL =====
 local function stop(reason)
     running = false
-    moveOff()
-    frame.Visible = true
+    rowTy = nil
+    setMove(0, false)
+    root.Visible = true
     setRunningUI(false)
-    setStatus(reason or "berhenti")
+    setStatus(reason or "Berhenti", C.warn)
 end
 
--- k = tile ke samping dari karakter (0 = tepat di bawah karakter, 1 = depan, -1 = belakang)
-local function plantAt(k, tile)
-    local root = getRoot()
-    if not root then return end
-    local w = cfg.interval - (tick() - lastPlantT)
-    if w > 0 then task.wait(w) end
-    root = getRoot()
-    if not root then return end
-    local right = getRight()
-    local p, onScreen = workspace.CurrentCamera:WorldToScreenPoint(plantPos(root.Position, right, k, tile))
-    if onScreen then
-        lastPlantT = tick()
-        click(p.X, p.Y)
+-- worker bisa minta berhenti (misalnya seed habis)
+local watchConn = RunService.Heartbeat:Connect(function()
+    if getgenv().AP_STOP_REASON then
+        local r = getgenv().AP_STOP_REASON
+        getgenv().AP_STOP_REASON = nil
+        stop(r)
     end
-end
+end)
 
-local function sweep(offsets, tile)
-    for _, k in ipairs(offsets) do
-        if not running then return end
-        plantAt(k, tile)
-    end
-end
-
-local function plantRow(tile, rowNo)
-    local root = getRoot()
-    if not root then stop("karakter tidak ada") return end
-    local right = getRight()
-
-    setStatus("baris " .. rowNo .. " | sapu awal")
-    sweep({0, -1}, tile)
-    if not running then return end
-
-    root = getRoot()
-    if not root then return end
-    local origin = root.Position:Dot(right)
-    local lastIdx, planted = -1, 0
-    local lastProg, lastMoveT = origin, tick()
-
-    local function pace()
-        local w = cfg.interval - (tick() - lastPlantT)
-        if w > 0 then
-            moveOff()
-            task.wait(w)
-            if running then moveOn("H", curDir) end
-        end
+local function plantRow(rowNo)
+    local cx, cy = myCell()
+    if not cx then stop("Karakter tidak ada") return false end
+    rowTy = cy - cfg.down
+    table.clear(tries)
+    setStatus("Menanam baris " .. rowNo)
+    if math.abs(rowTy - cy) > getRange() then
+        setStatus("Tile ke bawah melebihi jangkauan (" .. getRange() .. ")", C.warn)
     end
 
-    -- tanam di tile (idx + offset) relatif origin, di cfg.down tile ke bawah
-    local function fire(idx, offset)
-        local r = getRoot()
-        if not r then return end
-        local rel = r.Position:Dot(right) - origin
-        local target = plantPos(r.Position, right, (idx + offset) - rel / tile, tile)
-        local p, onScreen = workspace.CurrentCamera:WorldToScreenPoint(target)
-        if onScreen then
-            planted += 1
-            lastPlantT = tick()
-            setStatus("baris " .. rowNo .. " | tanam " .. planted)
-            task.spawn(click, p.X, p.Y)
-        end
-    end
-
-    moveOn("H", curDir)
+    local lastX, lastMoveT, moved = cx, os.clock(), 0
+    setMove(curDir, false)
     while running do
-        root = getRoot()
-        if not root then break end
-        local prog = root.Position:Dot(right)
-        local rel = prog - origin
-        local idx = math.floor(rel / tile + 0.5)
-
-        if idx ~= lastIdx then
-            lastIdx = idx
-            pace()
-            if not running then break end
-            fire(idx, cfg.lead)
-            lastMoveT = tick()
+        cx, cy = myCell()
+        if not cx then break end
+        local now = os.clock()
+        if cx ~= lastX then
+            moved += math.abs(cx - lastX)
+            lastX, lastMoveT = cx, now
         end
 
-        if math.abs(prog - lastProg) > tile * 0.1 then
-            lastProg, lastMoveT = prog, tick()
-        elseif tick() - lastMoveT > 0.35 and idx > 0 then
-            break
-        elseif tick() - lastMoveT > 1.5 then
-            moveOff()
-            stop("karakter tidak bisa jalan, coba ganti mode Gerak")
-            return
+        -- rem: berhenti hanya kalau tile di batas belakang jangkauan belum pernah dicoba
+        local tx = cx - curDir * getRange()
+        local braking = BC.InBounds(tx, rowTy) and not occupied(tx, rowTy) and tries[tx] == nil
+        if braking then
+            setMove(0, false)
+            lastMoveT = now
+        else
+            setMove(curDir, false)
+        end
+
+        setStats(rowNo)
+
+        if not BC.InBounds(cx + curDir, cy) then break end
+        if not braking and moved > 0 and now - lastMoveT > 0.5 then break end
+        if moved == 0 and now - lastMoveT > 1.5 then
+            stop("Karakter tidak bisa jalan")
+            return false
         end
         RunService.Heartbeat:Wait()
     end
-    moveOff()
-    if not running then return end
+    setMove(0, false)
+    if not running then return false end
 
-    setStatus("baris " .. rowNo .. " | sapu akhir")
-    task.wait(0.05)
-    sweep({1, 0, -1, 2}, tile)
+    -- tuntaskan tile yang masih kosong di sekitar ujung baris
+    setStatus("Merapikan ujung baris " .. rowNo)
+    local t0 = os.clock()
+    while running and os.clock() - t0 < 2.5 do
+        local c = myCell()
+        if not c then break end
+        scanTrees()
+        local x = findTarget(c)
+        if not x then break end
+        setStats(rowNo)
+        task.wait(0.05)
+    end
+    setStats(rowNo)
+    return running
 end
 
-local function dropOnce(tile)
-    local root = getRoot()
-    if not root then return 0 end
-    local startY = root.Position.Y
-    local t0 = tick()
-
-    moveOn("D")
-    while running and tick() - t0 < 3 do
-        root = getRoot()
-        if not root then break end
-        if startY - root.Position.Y >= tile * 0.5 then break end
+local function dropOnce()
+    local cx, cy = myCell()
+    if not cx then return false end
+    local startCy = cy
+    local t0 = os.clock()
+    setMove(0, true)
+    while running and os.clock() - t0 < 3 do
+        local _, cy2 = myCell()
+        if cy2 and cy2 <= startCy - 1 then break end
         RunService.Heartbeat:Wait()
     end
-    moveOff()
+    setMove(0, false)
 
-    local settled, t1 = 0, tick()
-    while running and tick() - t1 < 2 do
-        root = getRoot()
-        if not root then break end
-        if math.abs(root.AssemblyLinearVelocity.Y) < 0.5 then
+    local settled, t1 = 0, os.clock()
+    while running and os.clock() - t1 < 2 do
+        local _, _, hrp = myCell()
+        if not hrp then break end
+        if math.abs(hrp.AssemblyLinearVelocity.Y) < 0.5 then
             settled += 1
             if settled >= 3 then break end
         else
@@ -504,44 +791,44 @@ local function dropOnce(tile)
         end
         RunService.Heartbeat:Wait()
     end
-    root = getRoot()
-    return root and (startY - root.Position.Y) or 0
-end
-
--- turun cfg.drops plat berturut-turut; return true kalau semuanya berhasil
-local function dropPlats(tile)
-    for i = 1, cfg.drops do
-        if not running then return false end
-        setStatus("turun plat " .. i .. "/" .. cfg.drops)
-        local dropped = dropOnce(tile)
-        if dropped < tile * 0.5 then return false end
-    end
-    return true
+    local _, cyEnd = myCell()
+    return cyEnd ~= nil and cyEnd < startCy
 end
 
 local function start()
-    if running then stop("dihentikan") return end
+    if running then stop("Dihentikan") return end
+    if not (BC and WG and BA) then
+        setStatus("Modul game tidak ditemukan", C.err)
+        return
+    end
     running = true
     curDir = cfg.dir
-    lastPlantT = 0
+    sent = 0
+    lastStatsKey = ""
+    getgenv().AP_STOP_REASON = nil
     setRunningUI(true)
-    if cfg.hidePanel then frame.Visible = false end
+    setStatus("Memulai...")
+    if cfg.hidePanel then root.Visible = false end
 
     task.spawn(function()
-        local tile = cfg.tile or detectTile()
-        if not cfg.tile then tileBox.Text = "auto (" .. tile .. ")" end
-
-        tap(numKeys[cfg.slot])
-        task.wait(0.1)
+        if not getItemId() then
+            stop("Slot " .. cfg.slot .. " kosong, isi seed atau ganti slot")
+            return
+        end
+        startWorker()
 
         local rowNo = 1
         while running do
-            plantRow(tile, rowNo)
-            if not running then return end
+            if not plantRow(rowNo) then return end
 
-            if not dropPlats(tile) then
-                if running then stop("selesai " .. rowNo .. " baris (tidak ada plat lagi)") end
-                return
+            rowTy = nil
+            for i = 1, cfg.drops do
+                if not running then return end
+                setStatus("Turun plat " .. i .. "/" .. cfg.drops)
+                if not dropOnce() then
+                    if running then stop("Selesai " .. rowNo .. " baris (tidak ada plat lagi)") end
+                    return
+                end
             end
             curDir = -curDir
             rowNo += 1
@@ -549,25 +836,33 @@ local function start()
     end)
 end
 
+startBtn.MouseButton1Click:Connect(start)
 floatStart.MouseButton1Click:Connect(start)
-menuBtn.MouseButton1Click:Connect(function() frame.Visible = not frame.Visible end)
+menuBtn.MouseButton1Click:Connect(function() root.Visible = not root.Visible end)
 
 local hotConn = UIS.InputBegan:Connect(function(input, gpe)
     if gpe or UIS:GetFocusedTextBox() then return end
     if input.KeyCode == cfg.hotkey then
         start()
     elseif input.KeyCode == cfg.hideKey then
-        frame.Visible = not frame.Visible
+        root.Visible = not root.Visible
     end
 end)
 
 closeBtn.MouseButton1Click:Connect(function()
     running = false
-    moveOff()
+    setMove(0, false)
     pcall(function() RunService:UnbindFromRenderStep("AP_Move") end)
     hotConn:Disconnect()
+    watchConn:Disconnect()
+    idledConn:Disconnect()
+    dragConn:Disconnect()
     gui:Destroy()
     getgenv().AP_LOADED = nil
 end)
 
-print("[AutoPlant CHICKEN FLOW] Siap. Mobile terdeteksi: " .. tostring(isMobile))
+setRunningUI(false)
+if not (BC and WG and BA) then
+    setStatus("Modul game tidak ditemukan", C.err)
+end
+print("[AutoPlant TURBO UI] Siap. Modul game: " .. tostring(BC ~= nil and WG ~= nil and BA ~= nil))
