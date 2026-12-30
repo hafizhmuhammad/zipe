@@ -27,14 +27,14 @@ local cfg = {
     -- PLANT
     slot = 2,
     dir = 1,
-    down = 2,
-    drops = 2,
+    down = 0,
+    drops = 1,
     placeCd = 0.10,
     -- HARVEST
     hDir = 1,
-    hDown = 2,
-    hDrops = 2,
-    hitCd = 0.20,
+    hDown = 0,
+    hDrops = 1,
+    hitCd = 0.10,
     -- UMUM
     antiAfk = true,
     hidePanel = true,
