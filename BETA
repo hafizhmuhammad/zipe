@@ -1,4 +1,4 @@
--- AUTO PLANT + HARVEST BLOXTOPIA TURBO (remote instan, tanpa kursor) - UI MODERN
+-- AUTO PLANT + HARVEST BLOXTOPIA TURBO (remote instan, tanpa kursor) - FINAL
 if getgenv().AP_LOADED then
     warn("[AutoPlant] Sudah jalan, tekan X di panel lalu jalankan ulang.")
     return
@@ -27,13 +27,13 @@ local cfg = {
     -- PLANT
     slot = 2,
     dir = 1,
-    down = 0,
-    drops = 1,
+    down = 2,
+    drops = 2,
     placeCd = 0.10,
     -- HARVEST
     hDir = 1,
-    hDown = 0,
-    hDrops = 1,
+    hDown = 2,
+    hDrops = 2,
     hitCd = 0.20,
     -- UMUM
     antiAfk = true,
@@ -162,7 +162,7 @@ local function getItemId()
     return nil
 end
 
--- pohon yang ada di dunia: trees[key] = ada, ready[key] = sudah matang
+-- pohon di dunia: trees[key] = ada, ready[key] = sudah matang
 local trees, ready, pendingH, lastTreeScan = {}, {}, {}, 0
 
 local function scanTrees()
@@ -714,18 +714,25 @@ switchRow(body, 7, "Panel hilang saat jalan",
     function() return cfg.hidePanel end,
     function(v) cfg.hidePanel = v end)
 
+-- tombol START besar (teks dipisah dari gradient supaya tetap terlihat)
 local startBtn = Instance.new("TextButton")
 startBtn.LayoutOrder = 10
 startBtn.Size = UDim2.new(1, 0, 0, 46)
 startBtn.BackgroundColor3 = Color3.new(1, 1, 1)
 startBtn.AutoButtonColor = false
-startBtn.Text = "START"
-startBtn.TextColor3 = Color3.new(1, 1, 1)
-startBtn.TextSize = 16
-startBtn.Font = Enum.Font.GothamBlack
+startBtn.Text = ""
 startBtn.Parent = body
 corner(startBtn, 13)
 local startGrad = gradient(startBtn, C.ok, C.ok2, 0)
+
+local startLabel = Instance.new("TextLabel")
+startLabel.Size = UDim2.new(1, 0, 1, 0)
+startLabel.BackgroundTransparency = 1
+startLabel.Text = "START"
+startLabel.TextColor3 = Color3.new(1, 1, 1)
+startLabel.TextSize = 16
+startLabel.Font = Enum.Font.GothamBlack
+startLabel.Parent = startBtn
 
 local hintL = mkLabel(body, "Z = start/stop   •   X = tampil/sembunyi", 10, C.muted, Enum.Font.Gotham, Enum.TextXAlignment.Center)
 hintL.LayoutOrder = 11
@@ -824,7 +831,7 @@ end
 local function setRunningUI(on)
     running_ui = on
     floatStart.Text = on and "STOP" or "START"
-    startBtn.Text = on and "STOP" or "START"
+    startLabel.Text = on and "STOP" or "START"
     floatDot.BackgroundTransparency = on and 0 or 0.3
     paintStart()
 end
@@ -879,7 +886,7 @@ local function needsBrake(tx)
 end
 
 local function workRow(rowNo)
-    local cx, cy = myCell()
+    local cx, cy, hrp0 = myCell()
     if not cx then stop("Karakter tidak ada") return false end
     rowTy = cy - modeDown()
     table.clear(tries)
@@ -889,21 +896,27 @@ local function workRow(rowNo)
     end
 
     local lastX, lastMoveT, moved = cx, os.clock(), 0
+    local lastPx = hrp0.Position.X
     setMove(curDir, false)
     while running do
-        cx, cy = myCell()
+        local hrp
+        cx, cy, hrp = myCell()
         if not cx then break end
         local now = os.clock()
         if cx ~= lastX then
             moved += math.abs(cx - lastX)
-            lastX, lastMoveT = cx, now
+            lastX = cx
+        end
+        local px = hrp.Position.X
+        if math.abs(px - lastPx) > 0.3 then
+            lastPx, lastMoveT = px, now
         end
 
         -- rem: berhenti hanya kalau target di batas belakang jangkauan belum pernah dicoba
         local braking = needsBrake(cx - curDir * getRange())
         if braking then
             setMove(0, false)
-            lastMoveT = now
+            lastMoveT, lastPx = now, px
         else
             setMove(curDir, false)
         end
@@ -911,7 +924,7 @@ local function workRow(rowNo)
         setStats(rowNo)
 
         if not BC.InBounds(cx + curDir, cy) then break end
-        if not braking and moved > 0 and now - lastMoveT > 0.5 then break end
+        if not braking and moved > 0 and now - lastMoveT > 0.2 then break end
         if moved == 0 and now - lastMoveT > 1.5 then
             stop("Karakter tidak bisa jalan")
             return false
@@ -921,49 +934,82 @@ local function workRow(rowNo)
     setMove(0, false)
     if not running then return false end
 
-    -- tuntaskan target yang masih tersisa di sekitar ujung baris
+    -- tuntaskan target tersisa di ujung baris (singkat)
     setStatus("Merapikan ujung baris " .. rowNo)
     local t0 = os.clock()
-    local limit = (runMode == "harvest") and 4 or 2.5
+    local limit = (runMode == "harvest") and 2.0 or 1.2
     while running and os.clock() - t0 < limit do
         local c = myCell()
         if not c then break end
         scanTrees()
         if not pendingTarget(c) then break end
         setStats(rowNo)
-        task.wait(0.05)
+        RunService.Heartbeat:Wait()
     end
     setStats(rowNo)
     return running
 end
 
-local function dropOnce()
-    local cx, cy = myCell()
-    if not cx then return false end
-    local startCy = cy
-    local t0 = os.clock()
-    setMove(0, true)
-    while running and os.clock() - t0 < 3 do
-        local _, cy2 = myCell()
-        if cy2 and cy2 <= startCy - 1 then break end
-        RunService.Heartbeat:Wait()
-    end
-    setMove(0, false)
-
+-- tunggu mendarat (cepat)
+local function waitLand(maxT)
     local settled, t1 = 0, os.clock()
-    while running and os.clock() - t1 < 2 do
+    while running and os.clock() - t1 < maxT do
         local _, _, hrp = myCell()
         if not hrp then break end
-        if math.abs(hrp.AssemblyLinearVelocity.Y) < 0.5 then
+        if math.abs(hrp.AssemblyLinearVelocity.Y) < 1 then
             settled += 1
-            if settled >= 3 then break end
+            if settled >= 2 then break end
         else
             settled = 0
         end
         RunService.Heartbeat:Wait()
     end
-    local _, cyEnd = myCell()
-    return cyEnd ~= nil and cyEnd < startCy
+end
+
+-- turun satu plat: cek dasar world, 3 percobaan (geser ke dalam baris kalau gagal)
+local function dropOnce()
+    local cx0, cy0 = myCell()
+    if not cx0 then return false end
+    local startCy = cy0
+
+    local floorLimit = ((BC and BC.BedrockTop) or 5) + 1
+    if cy0 <= floorLimit then
+        print("[AutoPlant] Berhenti: sudah di dasar world (cy=" .. cy0 .. ")")
+        return false
+    end
+
+    for attempt = 1, 3 do
+        if not running then return false end
+
+        if attempt > 1 then
+            local sx = myCell()
+            setMove(-curDir, false)
+            local tm = os.clock()
+            while running and os.clock() - tm < 1.0 do
+                local x = myCell()
+                if x and sx and math.abs(x - sx) >= 2 * (attempt - 1) then break end
+                RunService.Heartbeat:Wait()
+            end
+            setMove(0, false)
+        end
+
+        local t0 = os.clock()
+        setMove(0, true)
+        while running and os.clock() - t0 < 1.5 do
+            local _, cy2 = myCell()
+            if cy2 and cy2 <= startCy - 1 then break end
+            RunService.Heartbeat:Wait()
+        end
+        setMove(0, false)
+
+        local _, cyNow = myCell()
+        if cyNow and cyNow < startCy then
+            waitLand(1.0)
+            return true
+        end
+        print(string.format("[AutoPlant] Gagal turun (percobaan %d/3), cx=%s cy=%s", attempt, tostring(cx0), tostring(startCy)))
+    end
+    return false
 end
 
 local function start()
@@ -1001,7 +1047,7 @@ local function start()
                 if not dropOnce() then
                     if running then
                         local extra = (runMode == "harvest") and (", panen " .. harvested) or ""
-                        stop("Selesai " .. rowNo .. " baris" .. extra .. " (tidak ada plat lagi)")
+                        stop("Selesai " .. rowNo .. " baris" .. extra .. " (tidak bisa turun lagi)")
                     end
                     return
                 end
@@ -1042,4 +1088,4 @@ setRunningUI(false)
 if not (BC and WG and BA) then
     setStatus("Modul game tidak ditemukan", C.err)
 end
-print("[AutoPlant TURBO UI] Siap. Modul game: " .. tostring(BC ~= nil and WG ~= nil and BA ~= nil))
+print("[AutoPlant FINAL] Siap. Modul game: " .. tostring(BC ~= nil and WG ~= nil and BA ~= nil))
