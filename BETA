@@ -1,4 +1,4 @@
--- AUTO PLANT + HARVEST BLOXTOPIA TURBO (remote instan, tanpa kursor) - FINAL + KEEP ALIVE
+-- AUTO PLANT + HARVEST BLOXTOPIA TURBO (remote instan, tanpa kursor) - FINAL + BACKGROUND MODE
 if getgenv().AP_LOADED then
     warn("[AutoPlant] Sudah jalan, tekan X di panel lalu jalankan ulang.")
     return
@@ -44,11 +44,17 @@ local cfg = {
 }
 local MAX_TRIES, RETRY_GAP, MAX_HITS = 3, 0.4, 15
 
+-- deteksi ujung baris (aman untuk traktor)
+local STUCK_WALL = 0.25
+local STUCK_FREE = 1.2
+local MAX_NUDGE = 2
+
 local running = false
 local runMode = "plant"
 local curDir = 1
 local rowTy = nil
 local sent, hits, harvested = 0, 0, 0
+local windowFocused = true
 
 local numKeys = {
     Enum.KeyCode.One, Enum.KeyCode.Two, Enum.KeyCode.Three,
@@ -75,14 +81,13 @@ task.spawn(function()
     end
 end)
 
--- ===== KEEP ALIVE (tetap jalan saat tab/jendela lain dibuka) =====
-local keepAliveDone = false
-local function setupKeepAlive()
-    if not cfg.keepAlive then return end
+-- ===== BACKGROUND MODE (tetap jalan saat jendela tidak aktif) =====
+local function capFps()
     pcall(function() if setfpscap then setfpscap(60) end end)
-    if keepAliveDone then return end
-    keepAliveDone = true
-    -- nonaktifkan pengait "jendela kehilangan fokus" milik game (kalau executor mendukung)
+end
+
+-- nonaktifkan pengait "fokus hilang" milik game SEKALI, sebelum pengait script ini dipasang
+if cfg.keepAlive then
     pcall(function()
         if getconnections then
             for _, c in ipairs(getconnections(UIS.WindowFocusReleased)) do
@@ -90,6 +95,33 @@ local function setupKeepAlive()
             end
         end
     end)
+    capFps()
+end
+
+local focusRelConn = UIS.WindowFocusReleased:Connect(function()
+    windowFocused = false
+    capFps()
+    print("[AutoPlant] Jendela Roblox tidak aktif (mode background)")
+end)
+local focusGainConn = UIS.WindowFocused:Connect(function()
+    windowFocused = true
+    print("[AutoPlant] Jendela Roblox aktif lagi")
+end)
+
+-- matikan kontrol bawaan game saat script jalan, supaya tidak mereset arah jalan jadi nol
+local controlsObj
+local function setControls(enabled)
+    if not controlsObj then
+        pcall(function()
+            local pm = require(player:WaitForChild("PlayerScripts"):WaitForChild("PlayerModule", 3))
+            controlsObj = pm:GetControls()
+        end)
+    end
+    if controlsObj then
+        pcall(function()
+            if enabled then controlsObj:Enable() else controlsObj:Disable() end
+        end)
+    end
 end
 
 -- ===== GERAK =====
@@ -114,19 +146,29 @@ local function applyMove()
     if moveX == 0 and not moveDown then return end
     local char = player.Character
     local hum = char and char:FindFirstChildOfClass("Humanoid")
+    local hrp = char and char:FindFirstChild("HumanoidRootPart")
     if not hum then return end
     if moveDown then
         hum:Move(Vector3.new(0, 0, 1), true)
     else
         hum:Move(Vector3.new(moveX, 0, 0), false)
         player:SetAttribute("Facing2DLocal", moveX)
+        -- cadangan: kalau jendela tidak aktif dan karakter belum bergerak, beri dorongan kecepatan
+        if cfg.keepAlive and not windowFocused and hrp then
+            local v = hrp.AssemblyLinearVelocity
+            local want = moveX * hum.WalkSpeed
+            if math.abs(v.X) < math.abs(want) * 0.5 then
+                hrp.AssemblyLinearVelocity = Vector3.new(want, v.Y, v.Z)
+            end
+        end
     end
 end
 
--- saat jendela aktif: dipasang setelah kontrol bawaan game (menang atas input kosong)
 RunService:BindToRenderStep("AP_Move", Enum.RenderPriority.Last.Value + 1, applyMove)
--- saat jendela tidak aktif / render berhenti: Heartbeat tetap jalan
 local moveHb = RunService.Heartbeat:Connect(function()
+    if cfg.keepAlive then applyMove() end
+end)
+local moveStep = RunService.Stepped:Connect(function()
     if cfg.keepAlive then applyMove() end
 end)
 
@@ -143,6 +185,15 @@ local function getRange()
     local base = (BC and BC.ActionRange) or 2
     local bonus = math.clamp(tonumber(player:GetAttribute("HitRangeBonus")) or 0, 0, 3)
     return math.clamp(base + bonus, 1, 5)
+end
+
+-- ada penghalang di depan karakter? (ujung dunia atau block di sel karakter / sel di atasnya)
+local function blockedAhead(cx, cy)
+    local nx = cx + curDir
+    if not BC.InBounds(nx, cy) then return true end
+    if WG.get(nx, cy, false) ~= nil then return true end
+    if BC.InBounds(nx, cy + 1) and WG.get(nx, cy + 1, false) ~= nil then return true end
+    return false
 end
 
 -- ===== ITEM & TILE =====
@@ -737,7 +788,7 @@ switchRow(body, 6, "Anti AFK",
     function(v) cfg.antiAfk = v end)
 switchRow(body, 7, "Tetap jalan di tab lain",
     function() return cfg.keepAlive end,
-    function(v) cfg.keepAlive = v; if v then setupKeepAlive() end end)
+    function(v) cfg.keepAlive = v; if v then capFps() end end)
 switchRow(body, 8, "Panel hilang saat jalan",
     function() return cfg.hidePanel end,
     function(v) cfg.hidePanel = v end)
@@ -894,6 +945,7 @@ local function stop(reason)
     running = false
     rowTy = nil
     setMove(0, false)
+    setControls(true)
     root.Visible = true
     setRunningUI(false)
     setStatus(reason or "Berhenti", C.warn)
@@ -923,8 +975,9 @@ local function workRow(rowNo)
         setStatus("Tile ke bawah melebihi jangkauan (" .. getRange() .. ")", C.warn)
     end
 
-    local lastX, lastMoveT, moved = cx, os.clock(), 0
+    local lastX, lastMoveT, moved, nudges = cx, os.clock(), 0, 0
     local lastPx = hrp0.Position.X
+    local endReason = "?"
     setMove(curDir, false)
     while running do
         local hrp
@@ -951,15 +1004,38 @@ local function workRow(rowNo)
 
         setStats(rowNo)
 
-        if not BC.InBounds(cx + curDir, cy) then break end
-        if not braking and moved > 0 and now - lastMoveT > 0.2 then break end
-        if moved == 0 and now - lastMoveT > 1.5 then
-            stop("Karakter tidak bisa jalan")
-            return false
+        -- ujung dunia
+        if not BC.InBounds(cx + curDir, cy) then endReason = "ujung dunia" break end
+
+        if not braking then
+            local idle = now - lastMoveT
+            -- diam + ada penghalang di depan = ujung baris
+            if moved > 0 and idle > STUCK_WALL and blockedAhead(cx, cy) then
+                endReason = "terhalang block"
+                break
+            end
+            -- diam lama tanpa penghalang = macet: ulangi tombol jalan
+            if idle > STUCK_FREE then
+                if nudges >= MAX_NUDGE then
+                    if moved == 0 then
+                        stop("Karakter tidak bisa jalan" .. (windowFocused and "" or " (jendela tidak aktif)"))
+                        return false
+                    end
+                    endReason = "macet"
+                    break
+                end
+                nudges += 1
+                setMove(0, false)
+                task.wait(0.08)
+                setMove(curDir, false)
+                lastMoveT, lastPx = os.clock(), px
+            end
         end
         RunService.Heartbeat:Wait()
     end
     setMove(0, false)
+    print("[AutoPlant] Baris " .. rowNo .. " selesai: " .. endReason .. " (cx=" .. tostring(cx) .. ")"
+        .. (windowFocused and "" or " [jendela tidak aktif]"))
     if not running then return false end
 
     -- tuntaskan target tersisa di ujung baris (singkat)
@@ -1035,7 +1111,8 @@ local function dropOnce()
             waitLand(1.0)
             return true
         end
-        print(string.format("[AutoPlant] Gagal turun (percobaan %d/3), cx=%s cy=%s", attempt, tostring(cx0), tostring(startCy)))
+        print(string.format("[AutoPlant] Gagal turun (percobaan %d/3), cx=%s cy=%s%s",
+            attempt, tostring(cx0), tostring(startCy), windowFocused and "" or " [jendela tidak aktif]"))
     end
     return false
 end
@@ -1053,7 +1130,10 @@ local function start()
     table.clear(pendingH)
     lastStatsKey = ""
     getgenv().AP_STOP_REASON = nil
-    setupKeepAlive()
+    if cfg.keepAlive then
+        capFps()
+        setControls(false)
+    end
     setRunningUI(true)
     setStatus("Memulai...")
     if cfg.hidePanel then root.Visible = false end
@@ -1103,10 +1183,14 @@ end)
 closeBtn.MouseButton1Click:Connect(function()
     running = false
     setMove(0, false)
+    setControls(true)
     pcall(function() RunService:UnbindFromRenderStep("AP_Move") end)
     hotConn:Disconnect()
     watchConn:Disconnect()
     moveHb:Disconnect()
+    moveStep:Disconnect()
+    focusRelConn:Disconnect()
+    focusGainConn:Disconnect()
     idledConn:Disconnect()
     dragConn:Disconnect()
     gui:Destroy()
@@ -1118,4 +1202,4 @@ setRunningUI(false)
 if not (BC and WG and BA) then
     setStatus("Modul game tidak ditemukan", C.err)
 end
-print("[AutoPlant FINAL+KEEPALIVE] Siap. Modul game: " .. tostring(BC ~= nil and WG ~= nil and BA ~= nil))
+print("[AutoPlant FINAL+BACKGROUND] Siap. Modul game: " .. tostring(BC ~= nil and WG ~= nil and BA ~= nil))
