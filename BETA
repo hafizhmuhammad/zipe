@@ -1,4 +1,4 @@
--- AUTO PLANT + HARVEST BLOXTOPIA TURBO (remote instan, tanpa kursor) - FINAL
+-- AUTO PLANT + HARVEST BLOXTOPIA TURBO (remote instan, tanpa kursor) - FINAL + KEEP ALIVE
 if getgenv().AP_LOADED then
     warn("[AutoPlant] Sudah jalan, tekan X di panel lalu jalankan ulang.")
     return
@@ -34,9 +34,10 @@ local cfg = {
     hDir = 1,
     hDown = 0,
     hDrops = 1,
-    hitCd = 0.10,
+    hitCd = 0.20,
     -- UMUM
     antiAfk = true,
+    keepAlive = true,    -- tetap jalan saat jendela Roblox tidak aktif
     hidePanel = true,
     hotkey = Enum.KeyCode.Z,
     hideKey = Enum.KeyCode.X,
@@ -74,6 +75,23 @@ task.spawn(function()
     end
 end)
 
+-- ===== KEEP ALIVE (tetap jalan saat tab/jendela lain dibuka) =====
+local keepAliveDone = false
+local function setupKeepAlive()
+    if not cfg.keepAlive then return end
+    pcall(function() if setfpscap then setfpscap(60) end end)
+    if keepAliveDone then return end
+    keepAliveDone = true
+    -- nonaktifkan pengait "jendela kehilangan fokus" milik game (kalau executor mendukung)
+    pcall(function()
+        if getconnections then
+            for _, c in ipairs(getconnections(UIS.WindowFocusReleased)) do
+                pcall(function() c:Disable() end)
+            end
+        end
+    end)
+end
+
 -- ===== GERAK =====
 local held = {}
 local moveX, moveDown = 0, false
@@ -92,7 +110,7 @@ local function setMove(x, down)
     setKey(Enum.KeyCode.S, down)
 end
 
-RunService:BindToRenderStep("AP_Move", Enum.RenderPriority.Last.Value + 1, function()
+local function applyMove()
     if moveX == 0 and not moveDown then return end
     local char = player.Character
     local hum = char and char:FindFirstChildOfClass("Humanoid")
@@ -103,6 +121,13 @@ RunService:BindToRenderStep("AP_Move", Enum.RenderPriority.Last.Value + 1, funct
         hum:Move(Vector3.new(moveX, 0, 0), false)
         player:SetAttribute("Facing2DLocal", moveX)
     end
+end
+
+-- saat jendela aktif: dipasang setelah kontrol bawaan game (menang atas input kosong)
+RunService:BindToRenderStep("AP_Move", Enum.RenderPriority.Last.Value + 1, applyMove)
+-- saat jendela tidak aktif / render berhenti: Heartbeat tetap jalan
+local moveHb = RunService.Heartbeat:Connect(function()
+    if cfg.keepAlive then applyMove() end
 end)
 
 local function myCell()
@@ -710,7 +735,10 @@ segment(pageHarv, 4, "Mulai ke",
 switchRow(body, 6, "Anti AFK",
     function() return cfg.antiAfk end,
     function(v) cfg.antiAfk = v end)
-switchRow(body, 7, "Panel hilang saat jalan",
+switchRow(body, 7, "Tetap jalan di tab lain",
+    function() return cfg.keepAlive end,
+    function(v) cfg.keepAlive = v; if v then setupKeepAlive() end end)
+switchRow(body, 8, "Panel hilang saat jalan",
     function() return cfg.hidePanel end,
     function(v) cfg.hidePanel = v end)
 
@@ -1025,6 +1053,7 @@ local function start()
     table.clear(pendingH)
     lastStatsKey = ""
     getgenv().AP_STOP_REASON = nil
+    setupKeepAlive()
     setRunningUI(true)
     setStatus("Memulai...")
     if cfg.hidePanel then root.Visible = false end
@@ -1077,6 +1106,7 @@ closeBtn.MouseButton1Click:Connect(function()
     pcall(function() RunService:UnbindFromRenderStep("AP_Move") end)
     hotConn:Disconnect()
     watchConn:Disconnect()
+    moveHb:Disconnect()
     idledConn:Disconnect()
     dragConn:Disconnect()
     gui:Destroy()
@@ -1088,4 +1118,4 @@ setRunningUI(false)
 if not (BC and WG and BA) then
     setStatus("Modul game tidak ditemukan", C.err)
 end
-print("[AutoPlant FINAL] Siap. Modul game: " .. tostring(BC ~= nil and WG ~= nil and BA ~= nil))
+print("[AutoPlant FINAL+KEEPALIVE] Siap. Modul game: " .. tostring(BC ~= nil and WG ~= nil and BA ~= nil))
