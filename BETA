@@ -1,4 +1,4 @@
--- AUTO PLANT + HARVEST BLOXTOPIA TURBO (remote instan, tanpa kursor) - FINAL + KEEP ALIVE
+-- AUTO PLANT + HARVEST BLOXTOPIA TURBO (remote instan, tanpa kursor) - FINAL + KEEP ALIVE + TRAKTOR
 if getgenv().AP_LOADED then
     warn("[AutoPlant] Sudah jalan, tekan X di panel lalu jalankan ulang.")
     return
@@ -27,13 +27,13 @@ local cfg = {
     -- PLANT
     slot = 2,
     dir = 1,
-    down = 0,
-    drops = 1,
+    down = 2,
+    drops = 2,
     placeCd = 0.10,
     -- HARVEST
     hDir = 1,
-    hDown = 0,
-    hDrops = 1,
+    hDown = 2,
+    hDrops = 2,
     hitCd = 0.20,
     -- UMUM
     antiAfk = true,
@@ -43,6 +43,11 @@ local cfg = {
     hideKey = Enum.KeyCode.X,
 }
 local MAX_TRIES, RETRY_GAP, MAX_HITS = 3, 0.4, 15
+
+-- deteksi ujung baris (aman untuk traktor)
+local STUCK_WALL = 0.25  -- diam sekian detik + ada block di depan = ujung baris
+local STUCK_FREE = 1.2   -- diam sekian detik tanpa penghalang = macet, ulangi tombol jalan
+local MAX_NUDGE = 2      -- berapa kali mencoba ulang sebelum menyerah
 
 local running = false
 local runMode = "plant"
@@ -82,7 +87,6 @@ local function setupKeepAlive()
     pcall(function() if setfpscap then setfpscap(60) end end)
     if keepAliveDone then return end
     keepAliveDone = true
-    -- nonaktifkan pengait "jendela kehilangan fokus" milik game (kalau executor mendukung)
     pcall(function()
         if getconnections then
             for _, c in ipairs(getconnections(UIS.WindowFocusReleased)) do
@@ -123,9 +127,7 @@ local function applyMove()
     end
 end
 
--- saat jendela aktif: dipasang setelah kontrol bawaan game (menang atas input kosong)
 RunService:BindToRenderStep("AP_Move", Enum.RenderPriority.Last.Value + 1, applyMove)
--- saat jendela tidak aktif / render berhenti: Heartbeat tetap jalan
 local moveHb = RunService.Heartbeat:Connect(function()
     if cfg.keepAlive then applyMove() end
 end)
@@ -143,6 +145,15 @@ local function getRange()
     local base = (BC and BC.ActionRange) or 2
     local bonus = math.clamp(tonumber(player:GetAttribute("HitRangeBonus")) or 0, 0, 3)
     return math.clamp(base + bonus, 1, 5)
+end
+
+-- ada penghalang di depan karakter? (ujung dunia atau block di sel karakter / sel di atasnya)
+local function blockedAhead(cx, cy)
+    local nx = cx + curDir
+    if not BC.InBounds(nx, cy) then return true end
+    if WG.get(nx, cy, false) ~= nil then return true end
+    if BC.InBounds(nx, cy + 1) and WG.get(nx, cy + 1, false) ~= nil then return true end
+    return false
 end
 
 -- ===== ITEM & TILE =====
@@ -923,8 +934,9 @@ local function workRow(rowNo)
         setStatus("Tile ke bawah melebihi jangkauan (" .. getRange() .. ")", C.warn)
     end
 
-    local lastX, lastMoveT, moved = cx, os.clock(), 0
+    local lastX, lastMoveT, moved, nudges = cx, os.clock(), 0, 0
     local lastPx = hrp0.Position.X
+    local endReason = "?"
     setMove(curDir, false)
     while running do
         local hrp
@@ -951,15 +963,37 @@ local function workRow(rowNo)
 
         setStats(rowNo)
 
-        if not BC.InBounds(cx + curDir, cy) then break end
-        if not braking and moved > 0 and now - lastMoveT > 0.2 then break end
-        if moved == 0 and now - lastMoveT > 1.5 then
-            stop("Karakter tidak bisa jalan")
-            return false
+        -- ujung dunia
+        if not BC.InBounds(cx + curDir, cy) then endReason = "ujung dunia" break end
+
+        if not braking then
+            local idle = now - lastMoveT
+            -- diam + ada penghalang di depan = ujung baris
+            if moved > 0 and idle > STUCK_WALL and blockedAhead(cx, cy) then
+                endReason = "terhalang block"
+                break
+            end
+            -- diam lama tanpa penghalang = macet (misalnya traktor tersendat): ulangi tombol jalan
+            if idle > STUCK_FREE then
+                if nudges >= MAX_NUDGE then
+                    if moved == 0 then
+                        stop("Karakter tidak bisa jalan")
+                        return false
+                    end
+                    endReason = "macet"
+                    break
+                end
+                nudges += 1
+                setMove(0, false)
+                task.wait(0.08)
+                setMove(curDir, false)
+                lastMoveT, lastPx = os.clock(), px
+            end
         end
         RunService.Heartbeat:Wait()
     end
     setMove(0, false)
+    print("[AutoPlant] Baris " .. rowNo .. " selesai: " .. endReason .. " (cx=" .. tostring(cx) .. ")")
     if not running then return false end
 
     -- tuntaskan target tersisa di ujung baris (singkat)
@@ -1118,4 +1152,4 @@ setRunningUI(false)
 if not (BC and WG and BA) then
     setStatus("Modul game tidak ditemukan", C.err)
 end
-print("[AutoPlant FINAL+KEEPALIVE] Siap. Modul game: " .. tostring(BC ~= nil and WG ~= nil and BA ~= nil))
+print("[AutoPlant FINAL+TRAKTOR] Siap. Modul game: " .. tostring(BC ~= nil and WG ~= nil and BA ~= nil))
