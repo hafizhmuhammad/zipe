@@ -1,4 +1,4 @@
--- AUTO PLANT + HARVEST BLOXTOPIA TURBO (remote instan, tanpa kursor) - FINAL (TRAKTOR + BACKGROUND)
+-- AUTO PLANT + HARVEST BLOXTOPIA TURBO (remote instan, tanpa kursor) - FINAL (START INSTAN)
 if getgenv().AP_LOADED then
     warn("[AutoPlant] Sudah jalan, tekan X di panel lalu jalankan ulang.")
     return
@@ -123,6 +123,7 @@ local function setControls(enabled)
         end)
     end
 end
+task.spawn(function() setControls(true) end) -- muat PlayerModule sejak awal, bukan saat START
 
 -- ===== GERAK =====
 local held = {}
@@ -978,6 +979,7 @@ local function workRow(rowNo)
     end
 
     local edgeX = findEdge(cx, cy)
+    local startX = cx
     local startPx = hrp0.Position.X
     local lastPx, lastProgT = startPx, os.clock()
     local nudges, brakeSince = 0, nil
@@ -999,9 +1001,9 @@ local function workRow(rowNo)
             if math.abs(px - startPx) > 0.5 then everMoved = true end
         end
 
-        -- rem tanam (maksimal MAX_BRAKE detik per tile)
+        -- rem tanam hanya untuk tile SETELAH titik mulai (maksimal MAX_BRAKE detik per tile)
         local tx = cx - curDir * getRange()
-        local braking = needsBrake(tx)
+        local braking = ((tx - startX) * curDir >= 0) and needsBrake(tx)
         if braking then
             brakeSince = brakeSince or now
             if now - brakeSince > MAX_BRAKE then
@@ -1147,19 +1149,17 @@ local function start()
     lastStatsKey = ""
     getgenv().AP_STOP_REASON = nil
     if cfg.keepAlive then
-        capFps()
-        setControls(false)
+        task.spawn(function()
+            capFps()
+            setControls(false)
+        end)
     end
     setRunningUI(true)
     setStatus("Memulai...")
     if cfg.hidePanel then root.Visible = false end
 
     task.spawn(function()
-        if runMode == "plant" and not getItemId() then
-            stop("Slot " .. cfg.slot .. " kosong, isi seed atau ganti slot")
-            return
-        end
-        startWorker()
+        startWorker() -- cek seed dilakukan oleh proses tanam, tidak menahan karakter
 
         local rowNo = 1
         while running do
@@ -1218,4 +1218,4 @@ setRunningUI(false)
 if not (BC and WG and BA) then
     setStatus("Modul game tidak ditemukan", C.err)
 end
-print("[AutoPlant FINAL TRAKTOR] Siap. Modul game: " .. tostring(BC ~= nil and WG ~= nil and BA ~= nil))
+print("[AutoPlant FINAL] Siap. Modul game: " .. tostring(BC ~= nil and WG ~= nil and BA ~= nil))
