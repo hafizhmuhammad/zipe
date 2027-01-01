@@ -45,9 +45,10 @@ local cfg = {
 local MAX_TRIES, RETRY_GAP, MAX_HITS = 3, 0.4, 15
 
 -- deteksi ujung baris (aman untuk traktor)
-local STALL = 1.5        -- diam sekian detik = dianggap macet, lalu didorong ulang
-local MAX_NUDGE = 3      -- berapa kali didorong ulang sebelum menyerah
+local STALL = 2.5        -- diam sekian detik = dianggap macet, lalu didorong ulang
+local MAX_NUDGE = 6      -- berapa kali didorong ulang sebelum berhenti
 local MAX_BRAKE = 1.5    -- rem tanam maksimal sekian detik per tile
+local EDGE_TOL = 3       -- dianggap sampai ujung kalau sisa <= sekian tile dan diam (traktor lebar)
 
 local running = false
 local runMode = "plant"
@@ -1019,26 +1020,25 @@ local function workRow(rowNo)
         local remaining = (edgeX - cx) * curDir
         if remaining <= 0 then endReason = "ujung dunia" break end
 
-        if not braking then
+                if not braking then
             local idle = now - lastProgT
-            -- tinggal 1 tile dan diam: kendaraan lebar tidak bisa menempel persis di ujung
-            if remaining <= 1 and idle > 0.5 then
-                endReason = "ujung (sisa 1 tile)"
+            -- dekat ujung dan diam: kendaraan lebar tidak bisa menempel persis di ujung
+            if remaining <= EDGE_TOL and idle > 0.8 then
+                endReason = "ujung (sisa " .. remaining .. " tile)"
                 break
             end
-            -- macet: dorong ulang, menyerah hanya kalau tetap tidak bergerak
+            -- macet jauh dari ujung: dorong ulang (selang-seling lompat), JANGAN dianggap selesai
             if idle > STALL then
-                if nudges >= MAX_NUDGE then
-                    if not everMoved then
-                        stop("Karakter tidak bisa jalan" .. (windowFocused and "" or " (jendela tidak aktif)"))
-                        return false
-                    end
-                    endReason = "terhalang, sisa " .. remaining .. " tile"
-                    break
-                end
                 nudges += 1
+                if nudges > MAX_NUDGE then
+                    stop(string.format("Macet di cx=%s, sisa %d tile ke ujung", tostring(cx), remaining))
+                    return false
+                end
                 setMove(0, false)
                 task.wait(0.1)
+                local c = player.Character
+                local h = c and c:FindFirstChildOfClass("Humanoid")
+                if h and nudges % 2 == 0 then h.Jump = true end
                 setMove(curDir, false)
                 lastProgT, lastPx = os.clock(), px
             end
