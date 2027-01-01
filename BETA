@@ -1,4 +1,4 @@
--- AUTO PLANT + HARVEST BLOXTOPIA TURBO (remote instan, tanpa kursor) - FINAL (START INSTAN)
+-- AUTO PLANT + HARVEST BLOXTOPIA TURBO (remote instan, tanpa kursor) - FINAL (PANEL RINGKAS)
 if getgenv().AP_LOADED then
     warn("[AutoPlant] Sudah jalan, tekan X di panel lalu jalankan ulang.")
     return
@@ -26,18 +26,18 @@ local cfg = {
     mode = "plant",      -- "plant" atau "harvest" (dipilih lewat tab)
     -- PLANT
     slot = 2,
-    dir = 2,
-    down = 0,
-    drops = 1,
+    dir = 1,
+    down = 2,
+    drops = 2,
     placeCd = 0.10,
     -- HARVEST
-    hDir = 2,
-    hDown = 0,
-    hDrops = 1,
-    hitCd = 0.15,
-    -- UMUM
+    hDir = 1,
+    hDown = 2,
+    hDrops = 2,
+    hitCd = 0.20,
+    -- FITUR UTAMA (selalu aktif)
     antiAfk = true,
-    keepAlive = true,    -- tetap jalan saat jendela Roblox tidak aktif
+    keepAlive = true,
     hidePanel = true,
     hotkey = Enum.KeyCode.Z,
     hideKey = Enum.KeyCode.X,
@@ -373,7 +373,7 @@ local function startWorker()
 end
 
 -- =====================================================================
--- ===== UI MODERN =====
+-- ===== UI MODERN (RINGKAS) =====
 -- =====================================================================
 local C = {
     bg      = Color3.fromRGB(15, 17, 26),
@@ -443,9 +443,9 @@ if not gui.Parent then gui.Parent = player:WaitForChild("PlayerGui") end
 
 local root = Instance.new("Frame")
 root.Name = "Root"
-root.Size = UDim2.new(0, 244, 0, 0)
+root.Size = UDim2.new(0, 300, 0, 0)
 root.AutomaticSize = Enum.AutomaticSize.Y
-root.Position = UDim2.new(0, 70, 0.04, 0)
+root.Position = UDim2.new(0, 70, 0, 56) -- di bawah tombol START tengah atas
 root.BackgroundColor3 = C.bg
 root.BorderSizePixel = 0
 root.Parent = gui
@@ -618,27 +618,40 @@ end
 local pagePlant = newPage(4)
 local pageHarv = newPage(4)
 
-local function makeCard(parent, order, h)
+-- baris berisi 2 kartu berdampingan
+local function pairRow(parent, order)
+    local f = Instance.new("Frame")
+    f.LayoutOrder = order
+    f.Size = UDim2.new(1, 0, 0, 52)
+    f.BackgroundTransparency = 1
+    f.Parent = parent
+    local l = Instance.new("UIListLayout")
+    l.FillDirection = Enum.FillDirection.Horizontal
+    l.SortOrder = Enum.SortOrder.LayoutOrder
+    l.Padding = UDim.new(0, 8)
+    l.Parent = f
+    return f
+end
+
+-- kartu angka setengah lebar: label di atas, [-  nilai  +] di bawah
+local function stepper(parent, order, name, get, set, minV, maxV, step, decimals)
     local card = Instance.new("Frame")
     card.LayoutOrder = order
-    card.Size = UDim2.new(1, 0, 0, h or 38)
+    card.Size = UDim2.new(0.5, -4, 1, 0)
     card.BackgroundColor3 = C.card
     card.BorderSizePixel = 0
     card.Parent = parent
     corner(card, 11)
-    return card
-end
 
-local function stepper(parent, order, name, get, set, minV, maxV, step, decimals)
-    local card = makeCard(parent, order, 38)
-    local lab = mkLabel(card, name, 12, C.text, Enum.Font.GothamMedium)
-    lab.Position = UDim2.new(0, 12, 0, 0)
-    lab.Size = UDim2.new(0, 96, 1, 0)
+    local lab = mkLabel(card, name, 11, C.muted, Enum.Font.GothamMedium)
+    lab.Position = UDim2.new(0, 10, 0, 4)
+    lab.Size = UDim2.new(1, -20, 0, 14)
 
-    local function sbtn(txt, xOff)
+    local function sbtn(txt, xScale, xOff)
         local b = Instance.new("TextButton")
-        b.Size = UDim2.new(0, 28, 0, 26)
-        b.Position = UDim2.new(1, xOff, 0.5, -13)
+        b.Size = UDim2.new(0, 28, 0, 24)
+        b.AnchorPoint = Vector2.new(xScale, 0)
+        b.Position = UDim2.new(xScale, xOff, 0, 22)
         b.BackgroundColor3 = C.card2
         b.AutoButtonColor = false
         b.Text = txt
@@ -651,11 +664,11 @@ local function stepper(parent, order, name, get, set, minV, maxV, step, decimals
         b.MouseLeave:Connect(function() tween(b, { BackgroundColor3 = C.card2 }) end)
         return b
     end
-    local plus = sbtn("+", -38)
-    local minus = sbtn("–", -38 - 28 - 46 - 8)
+    local minus = sbtn("–", 0, 8)
+    local plus = sbtn("+", 1, -8)
     local val = mkLabel(card, "", 13, C.accent2, Enum.Font.GothamBold, Enum.TextXAlignment.Center)
-    val.Position = UDim2.new(1, -38 - 46 - 4, 0, 0)
-    val.Size = UDim2.new(0, 46, 1, 0)
+    val.Position = UDim2.new(0, 40, 0, 22)
+    val.Size = UDim2.new(1, -80, 0, 24)
 
     local function render()
         local v = get()
@@ -675,26 +688,45 @@ local function stepper(parent, order, name, get, set, minV, maxV, step, decimals
     render()
 end
 
-local function segment(parent, order, name, get, set)
-    local card = makeCard(parent, order, 38)
-    local lab = mkLabel(card, name, 12, C.text, Enum.Font.GothamMedium)
-    lab.Position = UDim2.new(0, 12, 0, 0)
-    lab.Size = UDim2.new(0, 70, 1, 0)
+-- pilihan KIRI | KANAN. half = true -> setengah lebar (di dalam pairRow), false -> satu baris penuh
+local function segment(parent, order, name, get, set, half)
+    local card = Instance.new("Frame")
+    card.LayoutOrder = order
+    card.BackgroundColor3 = C.card
+    card.BorderSizePixel = 0
+    card.Parent = parent
+    corner(card, 11)
 
-    local function seg(txt, xOff)
-        local b = Instance.new("TextButton")
-        b.Size = UDim2.new(0, 56, 0, 26)
-        b.Position = UDim2.new(1, xOff, 0.5, -13)
+    local left = Instance.new("TextButton")
+    local right = Instance.new("TextButton")
+    local lab = mkLabel(card, name, half and 11 or 12, half and C.muted or C.text, Enum.Font.GothamMedium)
+
+    if half then
+        card.Size = UDim2.new(0.5, -4, 1, 0)
+        lab.Position = UDim2.new(0, 10, 0, 4)
+        lab.Size = UDim2.new(1, -20, 0, 14)
+        left.Size = UDim2.new(0.5, -11, 0, 24)
+        left.Position = UDim2.new(0, 8, 0, 22)
+        right.Size = UDim2.new(0.5, -11, 0, 24)
+        right.Position = UDim2.new(0.5, 3, 0, 22)
+    else
+        card.Size = UDim2.new(1, 0, 0, 40)
+        lab.Position = UDim2.new(0, 12, 0, 0)
+        lab.Size = UDim2.new(0, 70, 1, 0)
+        left.Size = UDim2.new(0, 70, 0, 26)
+        left.Position = UDim2.new(1, -12 - 70 - 4 - 70, 0.5, -13)
+        right.Size = UDim2.new(0, 70, 0, 26)
+        right.Position = UDim2.new(1, -12 - 70, 0.5, -13)
+    end
+    for _, b in ipairs({ left, right }) do
         b.AutoButtonColor = false
-        b.Text = txt
         b.TextSize = 11
         b.Font = Enum.Font.GothamBold
         b.Parent = card
         corner(b, 8)
-        return b
     end
-    local left = seg("KIRI", -12 - 56 - 4 - 56)
-    local right = seg("KANAN", -12 - 56)
+    left.Text, right.Text = "KIRI", "KANAN"
+
     local function render()
         local function paint(b, active)
             tween(b, { BackgroundColor3 = active and C.accent or C.card2 })
@@ -708,92 +740,54 @@ local function segment(parent, order, name, get, set)
     render()
 end
 
-local function switchRow(parent, order, name, get, set)
-    local card = makeCard(parent, order, 38)
-    local lab = mkLabel(card, name, 12, C.text, Enum.Font.GothamMedium)
-    lab.Position = UDim2.new(0, 12, 0, 0)
-    lab.Size = UDim2.new(1, -70, 1, 0)
-
-    local track = Instance.new("TextButton")
-    track.Size = UDim2.new(0, 42, 0, 22)
-    track.Position = UDim2.new(1, -54, 0.5, -11)
-    track.AutoButtonColor = false
-    track.Text = ""
-    track.BorderSizePixel = 0
-    track.Parent = card
-    corner(track, 11)
-
-    local knob = Instance.new("Frame")
-    knob.Size = UDim2.new(0, 18, 0, 18)
-    knob.BackgroundColor3 = Color3.new(1, 1, 1)
-    knob.BorderSizePixel = 0
-    knob.Parent = track
-    corner(knob, 9)
-
-    local function render(anim)
-        local on = get()
-        local pos = on and UDim2.new(1, -20, 0.5, -9) or UDim2.new(0, 2, 0.5, -9)
-        local col = on and C.accent or C.card2
-        if anim then
-            tween(knob, { Position = pos })
-            tween(track, { BackgroundColor3 = col })
-        else
-            knob.Position = pos
-            track.BackgroundColor3 = col
-        end
-    end
-    track.MouseButton1Click:Connect(function() set(not get()); render(true) end)
-    render(false)
-end
-
 -- isi tab PLANT
-stepper(pagePlant, 1, "Slot seed",
+local pp1 = pairRow(pagePlant, 1)
+stepper(pp1, 1, "Slot seed",
     function() return cfg.slot end,
     function(v) cfg.slot = v; table.clear(idCache) end,
     2, 9, 1)
-stepper(pagePlant, 2, "Tile ke bawah",
+stepper(pp1, 2, "Tile ke bawah",
     function() return cfg.down end,
     function(v) cfg.down = v end,
     0, 5, 1)
-stepper(pagePlant, 3, "Jeda tanam",
+local pp2 = pairRow(pagePlant, 2)
+stepper(pp2, 1, "Jeda tanam",
     function() return cfg.placeCd end,
     function(v) cfg.placeCd = v end,
     0.05, 1, 0.01, 2)
-stepper(pagePlant, 4, "Turun plat",
+stepper(pp2, 2, "Turun plat",
     function() return cfg.drops end,
     function(v) cfg.drops = v end,
     1, 6, 1)
-segment(pagePlant, 5, "Mulai ke",
+segment(pagePlant, 3, "Mulai ke",
     function() return cfg.dir end,
-    function(v) cfg.dir = v end)
+    function(v) cfg.dir = v end,
+    false)
 
 -- isi tab HARVEST
-stepper(pageHarv, 1, "Tile ke bawah",
+local hp1 = pairRow(pageHarv, 1)
+stepper(hp1, 1, "Tile ke bawah",
     function() return cfg.hDown end,
     function(v) cfg.hDown = v end,
     0, 5, 1)
-stepper(pageHarv, 2, "Jeda pukul",
+stepper(hp1, 2, "Jeda pukul",
     function() return cfg.hitCd end,
     function(v) cfg.hitCd = v end,
     0.05, 1, 0.01, 2)
-stepper(pageHarv, 3, "Turun plat",
+local hp2 = pairRow(pageHarv, 2)
+stepper(hp2, 1, "Turun plat",
     function() return cfg.hDrops end,
     function(v) cfg.hDrops = v end,
     1, 6, 1)
-segment(pageHarv, 4, "Mulai ke",
+segment(hp2, 2, "Mulai ke",
     function() return cfg.hDir end,
-    function(v) cfg.hDir = v end)
+    function(v) cfg.hDir = v end,
+    true)
 
--- pengaturan bersama
-switchRow(body, 6, "Anti AFK",
-    function() return cfg.antiAfk end,
-    function(v) cfg.antiAfk = v end)
-switchRow(body, 7, "Tetap jalan di tab lain",
-    function() return cfg.keepAlive end,
-    function(v) cfg.keepAlive = v; if v then capFps() end end)
-switchRow(body, 8, "Panel hilang saat jalan",
-    function() return cfg.hidePanel end,
-    function(v) cfg.hidePanel = v end)
+-- fitur utama: selalu aktif (tanpa switch)
+local badge = mkLabel(body, "●  Anti AFK     ●  Tetap jalan di tab lain     ●  Panel auto-hide", 10, C.ok, Enum.Font.GothamMedium, Enum.TextXAlignment.Center)
+badge.LayoutOrder = 9
+badge.Size = UDim2.new(1, 0, 0, 14)
 
 -- tombol START besar (teks dipisah dari gradient supaya tetap terlihat)
 local startBtn = Instance.new("TextButton")
@@ -1148,12 +1142,10 @@ local function start()
     table.clear(pendingH)
     lastStatsKey = ""
     getgenv().AP_STOP_REASON = nil
-    if cfg.keepAlive then
-        task.spawn(function()
-            capFps()
-            setControls(false)
-        end)
-    end
+    task.spawn(function()
+        capFps()
+        setControls(false)
+    end)
     setRunningUI(true)
     setStatus("Memulai...")
     if cfg.hidePanel then root.Visible = false end
