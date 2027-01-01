@@ -26,12 +26,12 @@ local cfg = {
     mode = "plant",      -- "plant" atau "harvest" (dipilih lewat tab)
     -- PLANT
     slot = 2,
-    dir = 1,
+    dir = 2,
     down = 0,
     drops = 1,
     placeCd = 0.10,
     -- HARVEST
-    hDir = 1,
+    hDir = 2,
     hDown = 0,
     hDrops = 1,
     hitCd = 0.20,
