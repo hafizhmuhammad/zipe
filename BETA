@@ -1,4 +1,4 @@
--- AUTO PLANT + HARVEST BLOXTOPIA TURBO (remote instan, tanpa kursor) - FINAL (PANEL RINGKAS)
+-- AUTO PLANT + HARVEST + DIRT FARM BLOXTOPIA TURBO (remote instan, tanpa kursor) - FINAL
 if getgenv().AP_LOADED then
     warn("[AutoPlant] Sudah jalan, tekan X di panel lalu jalankan ulang.")
     return
@@ -15,6 +15,7 @@ local VirtualUser = game:GetService("VirtualUser")
 local VIM
 pcall(function() VIM = game:GetService("VirtualInputManager") end)
 local player = Players.LocalPlayer
+local isMobile = UIS.TouchEnabled and not UIS.KeyboardEnabled
 
 -- modul game
 local BC, WG, BA
@@ -23,7 +24,7 @@ pcall(function() WG = require(RS:WaitForChild("WorldGrid", 5)) end)
 pcall(function() BA = RS:WaitForChild("BlockAction", 5) end)
 
 local cfg = {
-    mode = "plant",      -- "plant" atau "harvest" (dipilih lewat tab)
+    mode = "plant",      -- "plant", "harvest", atau "farm" (dipilih lewat tab)
     -- PLANT
     slot = 2,
     dir = 1,
@@ -35,6 +36,11 @@ local cfg = {
     hDown = 0,
     hDrops = 1,
     hitCd = 0.20,
+    -- FARM
+    fCd = 0.09,          -- jeda pasang blok / seed
+    fSeed = true,        -- tanam Dirt Seed & panen
+    fMargin = true,      -- sisakan tepi world
+    fPhase = "both",     -- "break" = gali bawah, "place" = pasang atas, "both" = keduanya
     -- FITUR UTAMA (selalu aktif)
     antiAfk = true,
     keepAlive = true,
@@ -109,7 +115,7 @@ local focusGainConn = UIS.WindowFocused:Connect(function()
     print("[AutoPlant] Jendela Roblox aktif lagi")
 end)
 
--- matikan kontrol bawaan game saat script jalan, supaya tidak mereset arah jalan jadi nol
+-- matikan kontrol bawaan game saat script jalan (hanya di PC), supaya tidak mereset arah jalan
 local controlsObj
 local function setControls(enabled)
     if not controlsObj then
@@ -466,23 +472,25 @@ header.Size = UDim2.new(1, 0, 0, 52)
 header.BackgroundTransparency = 1
 header.Parent = root
 
-local logo = Instance.new("Frame")
-logo.Size = UDim2.new(0, 32, 0, 32)
-logo.Position = UDim2.new(0, 12, 0, 10)
-logo.BackgroundColor3 = C.accent
-logo.BorderSizePixel = 0
-logo.Parent = header
-corner(logo, 10)
-gradient(logo, C.accent, C.accent2, 45)
-local logoText = mkLabel(logo, "AP", 13, Color3.new(1, 1, 1), Enum.Font.GothamBlack, Enum.TextXAlignment.Center)
-logoText.Size = UDim2.new(1, 0, 1, 0)
+do
+    local logo = Instance.new("Frame")
+    logo.Size = UDim2.new(0, 32, 0, 32)
+    logo.Position = UDim2.new(0, 12, 0, 10)
+    logo.BackgroundColor3 = C.accent
+    logo.BorderSizePixel = 0
+    logo.Parent = header
+    corner(logo, 10)
+    gradient(logo, C.accent, C.accent2, 45)
+    local logoText = mkLabel(logo, "AP", 13, Color3.new(1, 1, 1), Enum.Font.GothamBlack, Enum.TextXAlignment.Center)
+    logoText.Size = UDim2.new(1, 0, 1, 0)
 
-local titleL = mkLabel(header, "AUTO PLANT", 15, C.text, Enum.Font.GothamBlack)
-titleL.Position = UDim2.new(0, 52, 0, 8)
-titleL.Size = UDim2.new(0, 120, 0, 18)
-local subL = mkLabel(header, "TURBO  •  Plant & Harvest", 10, C.muted, Enum.Font.GothamMedium)
-subL.Position = UDim2.new(0, 52, 0, 27)
-subL.Size = UDim2.new(0, 140, 0, 14)
+    local titleL = mkLabel(header, "AUTO PLANT", 15, C.text, Enum.Font.GothamBlack)
+    titleL.Position = UDim2.new(0, 52, 0, 8)
+    titleL.Size = UDim2.new(0, 120, 0, 18)
+    local subL = mkLabel(header, "TURBO  •  Plant, Harvest & Farm", 10, C.muted, Enum.Font.GothamMedium)
+    subL.Position = UDim2.new(0, 52, 0, 27)
+    subL.Size = UDim2.new(0, 170, 0, 14)
+end
 
 local function headBtn(text, xOff, hover)
     local b = Instance.new("TextButton")
@@ -517,16 +525,18 @@ body.Size = UDim2.new(1, 0, 0, 0)
 body.AutomaticSize = Enum.AutomaticSize.Y
 body.BackgroundTransparency = 1
 body.Parent = root
-local bodyPad = Instance.new("UIPadding")
-bodyPad.PaddingTop = UDim.new(0, 12)
-bodyPad.PaddingBottom = UDim.new(0, 14)
-bodyPad.PaddingLeft = UDim.new(0, 12)
-bodyPad.PaddingRight = UDim.new(0, 12)
-bodyPad.Parent = body
-local bodyLayout = Instance.new("UIListLayout")
-bodyLayout.SortOrder = Enum.SortOrder.LayoutOrder
-bodyLayout.Padding = UDim.new(0, 8)
-bodyLayout.Parent = body
+do
+    local bodyPad = Instance.new("UIPadding")
+    bodyPad.PaddingTop = UDim.new(0, 12)
+    bodyPad.PaddingBottom = UDim.new(0, 14)
+    bodyPad.PaddingLeft = UDim.new(0, 12)
+    bodyPad.PaddingRight = UDim.new(0, 12)
+    bodyPad.Parent = body
+    local bodyLayout = Instance.new("UIListLayout")
+    bodyLayout.SortOrder = Enum.SortOrder.LayoutOrder
+    bodyLayout.Padding = UDim.new(0, 8)
+    bodyLayout.Parent = body
+end
 
 -- status pill
 local pill = Instance.new("Frame")
@@ -578,7 +588,7 @@ local function setStats(rowNo)
     end
 end
 
--- TAB: PLANT | HARVEST
+-- TAB: PLANT | HARVEST | FARM
 local tabBar = Instance.new("Frame")
 tabBar.LayoutOrder = 3
 tabBar.Size = UDim2.new(1, 0, 0, 38)
@@ -587,10 +597,10 @@ tabBar.BorderSizePixel = 0
 tabBar.Parent = body
 corner(tabBar, 12)
 
-local function mkTab(text, xScale)
+local function mkTab(text, idx)
     local b = Instance.new("TextButton")
-    b.Size = UDim2.new(0.5, -6, 1, -8)
-    b.Position = UDim2.new(xScale, xScale == 0 and 4 or 2, 0, 4)
+    b.Size = UDim2.new(1 / 3, -6, 1, -8)
+    b.Position = UDim2.new((idx - 1) / 3, 4, 0, 4)
     b.AutoButtonColor = false
     b.Text = text
     b.TextSize = 12
@@ -600,8 +610,9 @@ local function mkTab(text, xScale)
     corner(b, 9)
     return b
 end
-local tabPlant = mkTab("PLANT", 0)
-local tabHarv = mkTab("HARVEST", 0.5)
+local tabPlant = mkTab("PLANT", 1)
+local tabHarv = mkTab("HARVEST", 2)
+local tabFarm = mkTab("FARM", 3)
 
 local function newPage(order)
     local f = Instance.new("Frame")
@@ -618,172 +629,276 @@ local function newPage(order)
 end
 local pagePlant = newPage(4)
 local pageHarv = newPage(4)
+local pageFarm = newPage(4)
 
--- baris berisi 2 kartu berdampingan
-local function pairRow(parent, order)
-    local f = Instance.new("Frame")
-    f.LayoutOrder = order
-    f.Size = UDim2.new(1, 0, 0, 52)
-    f.BackgroundTransparency = 1
-    f.Parent = parent
-    local l = Instance.new("UIListLayout")
-    l.FillDirection = Enum.FillDirection.Horizontal
-    l.SortOrder = Enum.SortOrder.LayoutOrder
-    l.Padding = UDim.new(0, 8)
-    l.Parent = f
-    return f
-end
-
--- kartu angka setengah lebar: label di atas, [-  nilai  +] di bawah
-local function stepper(parent, order, name, get, set, minV, maxV, step, decimals)
-    local card = Instance.new("Frame")
-    card.LayoutOrder = order
-    card.Size = UDim2.new(0.5, -4, 1, 0)
-    card.BackgroundColor3 = C.card
-    card.BorderSizePixel = 0
-    card.Parent = parent
-    corner(card, 11)
-
-    local lab = mkLabel(card, name, 11, C.muted, Enum.Font.GothamMedium)
-    lab.Position = UDim2.new(0, 10, 0, 4)
-    lab.Size = UDim2.new(1, -20, 0, 14)
-
-    local function sbtn(txt, xScale, xOff)
-        local b = Instance.new("TextButton")
-        b.Size = UDim2.new(0, 28, 0, 24)
-        b.AnchorPoint = Vector2.new(xScale, 0)
-        b.Position = UDim2.new(xScale, xOff, 0, 22)
-        b.BackgroundColor3 = C.card2
-        b.AutoButtonColor = false
-        b.Text = txt
-        b.TextColor3 = C.text
-        b.TextSize = 16
-        b.Font = Enum.Font.GothamBold
-        b.Parent = card
-        corner(b, 8)
-        b.MouseEnter:Connect(function() tween(b, { BackgroundColor3 = C.accent }) end)
-        b.MouseLeave:Connect(function() tween(b, { BackgroundColor3 = C.card2 }) end)
-        return b
+-- isi semua tab (dibungkus do-end supaya variabel lokalnya tidak menumpuk)
+do
+    -- baris berisi 2 kartu berdampingan
+    local function pairRow(parent, order)
+        local f = Instance.new("Frame")
+        f.LayoutOrder = order
+        f.Size = UDim2.new(1, 0, 0, 52)
+        f.BackgroundTransparency = 1
+        f.Parent = parent
+        local l = Instance.new("UIListLayout")
+        l.FillDirection = Enum.FillDirection.Horizontal
+        l.SortOrder = Enum.SortOrder.LayoutOrder
+        l.Padding = UDim.new(0, 8)
+        l.Parent = f
+        return f
     end
-    local minus = sbtn("–", 0, 8)
-    local plus = sbtn("+", 1, -8)
-    local val = mkLabel(card, "", 13, C.accent2, Enum.Font.GothamBold, Enum.TextXAlignment.Center)
-    val.Position = UDim2.new(0, 40, 0, 22)
-    val.Size = UDim2.new(1, -80, 0, 24)
 
-    local function render()
-        local v = get()
-        val.Text = decimals and string.format("%." .. decimals .. "f", v) or tostring(v)
-    end
-    local function change(d)
-        local v = get() + d * step
-        if decimals then
-            local m = 10 ^ decimals
-            v = math.floor(v * m + 0.5) / m
-        end
-        set(math.clamp(v, minV, maxV))
-        render()
-    end
-    plus.MouseButton1Click:Connect(function() change(1) end)
-    minus.MouseButton1Click:Connect(function() change(-1) end)
-    render()
-end
-
--- pilihan KIRI | KANAN. half = true -> setengah lebar (di dalam pairRow), false -> satu baris penuh
-local function segment(parent, order, name, get, set, half)
-    local card = Instance.new("Frame")
-    card.LayoutOrder = order
-    card.BackgroundColor3 = C.card
-    card.BorderSizePixel = 0
-    card.Parent = parent
-    corner(card, 11)
-
-    local left = Instance.new("TextButton")
-    local right = Instance.new("TextButton")
-    local lab = mkLabel(card, name, half and 11 or 12, half and C.muted or C.text, Enum.Font.GothamMedium)
-
-    if half then
+    -- kartu angka setengah lebar: label di atas, [-  nilai  +] di bawah
+    local function stepper(parent, order, name, get, set, minV, maxV, step, decimals)
+        local card = Instance.new("Frame")
+        card.LayoutOrder = order
         card.Size = UDim2.new(0.5, -4, 1, 0)
+        card.BackgroundColor3 = C.card
+        card.BorderSizePixel = 0
+        card.Parent = parent
+        corner(card, 11)
+
+        local lab = mkLabel(card, name, 11, C.muted, Enum.Font.GothamMedium)
         lab.Position = UDim2.new(0, 10, 0, 4)
         lab.Size = UDim2.new(1, -20, 0, 14)
-        left.Size = UDim2.new(0.5, -11, 0, 24)
-        left.Position = UDim2.new(0, 8, 0, 22)
-        right.Size = UDim2.new(0.5, -11, 0, 24)
-        right.Position = UDim2.new(0.5, 3, 0, 22)
-    else
-        card.Size = UDim2.new(1, 0, 0, 40)
-        lab.Position = UDim2.new(0, 12, 0, 0)
-        lab.Size = UDim2.new(0, 70, 1, 0)
-        left.Size = UDim2.new(0, 70, 0, 26)
-        left.Position = UDim2.new(1, -12 - 70 - 4 - 70, 0.5, -13)
-        right.Size = UDim2.new(0, 70, 0, 26)
-        right.Position = UDim2.new(1, -12 - 70, 0.5, -13)
-    end
-    for _, b in ipairs({ left, right }) do
-        b.AutoButtonColor = false
-        b.TextSize = 11
-        b.Font = Enum.Font.GothamBold
-        b.Parent = card
-        corner(b, 8)
-    end
-    left.Text, right.Text = "KIRI", "KANAN"
 
-    local function render()
-        local function paint(b, active)
-            tween(b, { BackgroundColor3 = active and C.accent or C.card2 })
-            b.TextColor3 = active and Color3.new(1, 1, 1) or C.muted
+        local function sbtn(txt, xScale, xOff)
+            local b = Instance.new("TextButton")
+            b.Size = UDim2.new(0, 28, 0, 24)
+            b.AnchorPoint = Vector2.new(xScale, 0)
+            b.Position = UDim2.new(xScale, xOff, 0, 22)
+            b.BackgroundColor3 = C.card2
+            b.AutoButtonColor = false
+            b.Text = txt
+            b.TextColor3 = C.text
+            b.TextSize = 16
+            b.Font = Enum.Font.GothamBold
+            b.Parent = card
+            corner(b, 8)
+            b.MouseEnter:Connect(function() tween(b, { BackgroundColor3 = C.accent }) end)
+            b.MouseLeave:Connect(function() tween(b, { BackgroundColor3 = C.card2 }) end)
+            return b
         end
-        paint(left, get() == -1)
-        paint(right, get() == 1)
+        local minus = sbtn("–", 0, 8)
+        local plus = sbtn("+", 1, -8)
+        local val = mkLabel(card, "", 13, C.accent2, Enum.Font.GothamBold, Enum.TextXAlignment.Center)
+        val.Position = UDim2.new(0, 40, 0, 22)
+        val.Size = UDim2.new(1, -80, 0, 24)
+
+        local function render()
+            local v = get()
+            val.Text = decimals and string.format("%." .. decimals .. "f", v) or tostring(v)
+        end
+        local function change(d)
+            local v = get() + d * step
+            if decimals then
+                local m = 10 ^ decimals
+                v = math.floor(v * m + 0.5) / m
+            end
+            set(math.clamp(v, minV, maxV))
+            render()
+        end
+        plus.MouseButton1Click:Connect(function() change(1) end)
+        minus.MouseButton1Click:Connect(function() change(-1) end)
+        render()
     end
-    left.MouseButton1Click:Connect(function() set(-1); render() end)
-    right.MouseButton1Click:Connect(function() set(1); render() end)
-    render()
+
+    -- pilihan KIRI | KANAN. half = true -> setengah lebar (di dalam pairRow), false -> satu baris penuh
+    local function segment(parent, order, name, get, set, half)
+        local card = Instance.new("Frame")
+        card.LayoutOrder = order
+        card.BackgroundColor3 = C.card
+        card.BorderSizePixel = 0
+        card.Parent = parent
+        corner(card, 11)
+
+        local left = Instance.new("TextButton")
+        local right = Instance.new("TextButton")
+        local lab = mkLabel(card, name, half and 11 or 12, half and C.muted or C.text, Enum.Font.GothamMedium)
+
+        if half then
+            card.Size = UDim2.new(0.5, -4, 1, 0)
+            lab.Position = UDim2.new(0, 10, 0, 4)
+            lab.Size = UDim2.new(1, -20, 0, 14)
+            left.Size = UDim2.new(0.5, -11, 0, 24)
+            left.Position = UDim2.new(0, 8, 0, 22)
+            right.Size = UDim2.new(0.5, -11, 0, 24)
+            right.Position = UDim2.new(0.5, 3, 0, 22)
+        else
+            card.Size = UDim2.new(1, 0, 0, 40)
+            lab.Position = UDim2.new(0, 12, 0, 0)
+            lab.Size = UDim2.new(0, 70, 1, 0)
+            left.Size = UDim2.new(0, 70, 0, 26)
+            left.Position = UDim2.new(1, -12 - 70 - 4 - 70, 0.5, -13)
+            right.Size = UDim2.new(0, 70, 0, 26)
+            right.Position = UDim2.new(1, -12 - 70, 0.5, -13)
+        end
+        for _, b in ipairs({ left, right }) do
+            b.AutoButtonColor = false
+            b.TextSize = 11
+            b.Font = Enum.Font.GothamBold
+            b.Parent = card
+            corner(b, 8)
+        end
+        left.Text, right.Text = "KIRI", "KANAN"
+
+        local function render()
+            local function paint(b, active)
+                tween(b, { BackgroundColor3 = active and C.accent or C.card2 })
+                b.TextColor3 = active and Color3.new(1, 1, 1) or C.muted
+            end
+            paint(left, get() == -1)
+            paint(right, get() == 1)
+        end
+        left.MouseButton1Click:Connect(function() set(-1); render() end)
+        right.MouseButton1Click:Connect(function() set(1); render() end)
+        render()
+    end
+
+    local function toggleCard(parent, order, name, get, set)
+        local card = Instance.new("Frame")
+        card.LayoutOrder = order
+        card.Size = UDim2.new(1, 0, 0, 38)
+        card.BackgroundColor3 = C.card
+        card.BorderSizePixel = 0
+        card.Parent = parent
+        corner(card, 11)
+        local lab = mkLabel(card, name, 12, C.text, Enum.Font.GothamMedium)
+        lab.Position = UDim2.new(0, 12, 0, 0)
+        lab.Size = UDim2.new(1, -70, 1, 0)
+        local track = Instance.new("TextButton")
+        track.Size = UDim2.new(0, 42, 0, 22)
+        track.Position = UDim2.new(1, -54, 0.5, -11)
+        track.AutoButtonColor = false
+        track.Text = ""
+        track.BorderSizePixel = 0
+        track.Parent = card
+        corner(track, 11)
+        local knob = Instance.new("Frame")
+        knob.Size = UDim2.new(0, 18, 0, 18)
+        knob.BackgroundColor3 = Color3.new(1, 1, 1)
+        knob.BorderSizePixel = 0
+        knob.Parent = track
+        corner(knob, 9)
+        local function render(anim)
+            local on = get()
+            local pos = on and UDim2.new(1, -20, 0.5, -9) or UDim2.new(0, 2, 0.5, -9)
+            local col = on and C.accent or C.card2
+            if anim then
+                tween(knob, { Position = pos })
+                tween(track, { BackgroundColor3 = col })
+            else
+                knob.Position = pos
+                track.BackgroundColor3 = col
+            end
+        end
+        track.MouseButton1Click:Connect(function() set(not get()); render(true) end)
+        render(false)
+    end
+
+    local function phaseSelector(parent, order)
+        local card = Instance.new("Frame")
+        card.LayoutOrder = order
+        card.Size = UDim2.new(1, 0, 0, 52)
+        card.BackgroundColor3 = C.card
+        card.BorderSizePixel = 0
+        card.Parent = parent
+        corner(card, 11)
+        local lab = mkLabel(card, "Mode kerja", 11, C.muted, Enum.Font.GothamMedium)
+        lab.Position = UDim2.new(0, 10, 0, 4)
+        lab.Size = UDim2.new(1, -20, 0, 14)
+        local opts = { { "GALI (bawah)", "break" }, { "PASANG (atas)", "place" }, { "KEDUA", "both" } }
+        local btns = {}
+        local function render()
+            for _, o in ipairs(opts) do
+                local b = btns[o[2]]
+                local active = (cfg.fPhase == o[2])
+                tween(b, { BackgroundColor3 = active and C.accent or C.card2 })
+                b.TextColor3 = active and Color3.new(1, 1, 1) or C.muted
+            end
+        end
+        for i, o in ipairs(opts) do
+            local b = Instance.new("TextButton")
+            b.Size = UDim2.new(1 / 3, -7, 0, 24)
+            b.Position = UDim2.new((i - 1) / 3, 5, 0, 22)
+            b.AutoButtonColor = false
+            b.Text = o[1]
+            b.TextSize = 10
+            b.Font = Enum.Font.GothamBold
+            b.Parent = card
+            corner(b, 8)
+            btns[o[2]] = b
+            b.MouseButton1Click:Connect(function()
+                if running then return end
+                cfg.fPhase = o[2]
+                render()
+            end)
+        end
+        render()
+    end
+
+    -- isi tab PLANT
+    local pp1 = pairRow(pagePlant, 1)
+    stepper(pp1, 1, "Slot seed",
+        function() return cfg.slot end,
+        function(v) cfg.slot = v; table.clear(idCache) end,
+        2, 9, 1)
+    stepper(pp1, 2, "Tile ke bawah",
+        function() return cfg.down end,
+        function(v) cfg.down = v end,
+        0, 5, 1)
+    local pp2 = pairRow(pagePlant, 2)
+    stepper(pp2, 1, "Jeda tanam",
+        function() return cfg.placeCd end,
+        function(v) cfg.placeCd = v end,
+        0.05, 1, 0.01, 2)
+    stepper(pp2, 2, "Turun plat",
+        function() return cfg.drops end,
+        function(v) cfg.drops = v end,
+        1, 6, 1)
+    segment(pagePlant, 3, "Mulai ke",
+        function() return cfg.dir end,
+        function(v) cfg.dir = v end,
+        false)
+
+    -- isi tab HARVEST
+    local hp1 = pairRow(pageHarv, 1)
+    stepper(hp1, 1, "Tile ke bawah",
+        function() return cfg.hDown end,
+        function(v) cfg.hDown = v end,
+        0, 5, 1)
+    stepper(hp1, 2, "Jeda pukul",
+        function() return cfg.hitCd end,
+        function(v) cfg.hitCd = v end,
+        0.05, 1, 0.01, 2)
+    local hp2 = pairRow(pageHarv, 2)
+    stepper(hp2, 1, "Turun plat",
+        function() return cfg.hDrops end,
+        function(v) cfg.hDrops = v end,
+        1, 6, 1)
+    segment(hp2, 2, "Mulai ke",
+        function() return cfg.hDir end,
+        function(v) cfg.hDir = v end,
+        true)
+
+    -- isi tab FARM
+    phaseSelector(pageFarm, 0)
+    local fp1 = pairRow(pageFarm, 1)
+    stepper(fp1, 1, "Jeda pasang",
+        function() return cfg.fCd end,
+        function(v) cfg.fCd = v end,
+        0.05, 1, 0.01, 2)
+    stepper(fp1, 2, "Jeda pukul",
+        function() return cfg.hitCd end,
+        function(v) cfg.hitCd = v end,
+        0.05, 1, 0.01, 2)
+    toggleCard(pageFarm, 2, "Tanam Dirt Seed & panen",
+        function() return cfg.fSeed end,
+        function(v) cfg.fSeed = v end)
+    toggleCard(pageFarm, 3, "Sisakan tepi world",
+        function() return cfg.fMargin end,
+        function(v) cfg.fMargin = v end)
 end
-
--- isi tab PLANT
-local pp1 = pairRow(pagePlant, 1)
-stepper(pp1, 1, "Slot seed",
-    function() return cfg.slot end,
-    function(v) cfg.slot = v; table.clear(idCache) end,
-    2, 9, 1)
-stepper(pp1, 2, "Tile ke bawah",
-    function() return cfg.down end,
-    function(v) cfg.down = v end,
-    0, 5, 1)
-local pp2 = pairRow(pagePlant, 2)
-stepper(pp2, 1, "Jeda tanam",
-    function() return cfg.placeCd end,
-    function(v) cfg.placeCd = v end,
-    0.05, 1, 0.01, 2)
-stepper(pp2, 2, "Turun plat",
-    function() return cfg.drops end,
-    function(v) cfg.drops = v end,
-    1, 6, 1)
-segment(pagePlant, 3, "Mulai ke",
-    function() return cfg.dir end,
-    function(v) cfg.dir = v end,
-    false)
-
--- isi tab HARVEST
-local hp1 = pairRow(pageHarv, 1)
-stepper(hp1, 1, "Tile ke bawah",
-    function() return cfg.hDown end,
-    function(v) cfg.hDown = v end,
-    0, 5, 1)
-stepper(hp1, 2, "Jeda pukul",
-    function() return cfg.hitCd end,
-    function(v) cfg.hitCd = v end,
-    0.05, 1, 0.01, 2)
-local hp2 = pairRow(pageHarv, 2)
-stepper(hp2, 1, "Turun plat",
-    function() return cfg.hDrops end,
-    function(v) cfg.hDrops = v end,
-    1, 6, 1)
-segment(hp2, 2, "Mulai ke",
-    function() return cfg.hDir end,
-    function(v) cfg.hDir = v end,
-    true)
 
 -- fitur utama: selalu aktif (tanpa switch)
 local badge = mkLabel(body, "●  Anti AFK     ●  Tetap jalan di tab lain     ●  Panel auto-hide", 10, C.ok, Enum.Font.GothamMedium, Enum.TextXAlignment.Center)
@@ -896,6 +1011,8 @@ local function paintStart()
         c1, c2 = C.err, C.err2
     elseif cfg.mode == "harvest" then
         c1, c2 = C.harv, C.harv2
+    elseif cfg.mode == "farm" then
+        c1, c2 = C.accent, C.accent2
     else
         c1, c2 = C.ok, C.ok2
     end
@@ -913,16 +1030,20 @@ local function setRunningUI(on)
 end
 
 local function renderTabs()
-    local isH = cfg.mode == "harvest"
-    pagePlant.Visible = not isH
-    pageHarv.Visible = isH
+    local m = cfg.mode
+    pagePlant.Visible = (m == "plant")
+    pageHarv.Visible = (m == "harvest")
+    pageFarm.Visible = (m == "farm")
     local function paint(b, active, col)
         tween(b, { BackgroundColor3 = active and col or C.card2 })
         b.TextColor3 = active and Color3.new(1, 1, 1) or C.muted
     end
-    paint(tabPlant, not isH, C.accent)
-    paint(tabHarv, isH, C.harv)
-    statsText.Text = isH and "Baris 0   •   Pukul 0   •   Panen 0" or "Baris 0   •   Kirim 0"
+    paint(tabPlant, m == "plant", C.accent)
+    paint(tabHarv, m == "harvest", C.harv)
+    paint(tabFarm, m == "farm", C.accent2)
+    statsText.Text = (m == "harvest" and "Baris 0   •   Pukul 0   •   Panen 0")
+        or (m == "farm" and "Dirt 0   •   Seed 0   •   Pasang 0   •   Panen 0")
+        or "Baris 0   •   Kirim 0"
     lastStatsKey = ""
     paintStart()
 end
@@ -934,6 +1055,11 @@ end)
 tabHarv.MouseButton1Click:Connect(function()
     if running then return end
     cfg.mode = "harvest"
+    renderTabs()
+end)
+tabFarm.MouseButton1Click:Connect(function()
+    if running then return end
+    cfg.mode = "farm"
     renderTabs()
 end)
 
@@ -978,7 +1104,6 @@ local function workRow(rowNo)
     local startPx = hrp0.Position.X
     local lastPx, lastProgT = startPx, os.clock()
     local nudges, brakeSince = 0, nil
-    local everMoved = false
     local endReason = "?"
     setMove(curDir, false)
 
@@ -993,7 +1118,6 @@ local function workRow(rowNo)
         if math.abs(px - lastPx) > 0.15 then
             lastPx, lastProgT = px, now
             nudges = 0
-            if math.abs(px - startPx) > 0.5 then everMoved = true end
         end
 
         -- rem tanam hanya untuk tile SETELAH titik mulai (maksimal MAX_BRAKE detik per tile)
@@ -1020,7 +1144,7 @@ local function workRow(rowNo)
         local remaining = (edgeX - cx) * curDir
         if remaining <= 0 then endReason = "ujung dunia" break end
 
-                if not braking then
+        if not braking then
             local idle = now - lastProgT
             -- dekat ujung dan diam: kendaraan lebar tidak bisa menempel persis di ujung
             if remaining <= EDGE_TOL and idle > 0.8 then
@@ -1129,6 +1253,803 @@ local function dropOnce()
     return false
 end
 
+-- =====================================================================
+-- ===== AUTO DIRT FARM (port dari script teman) =====
+-- =====================================================================
+local farmLoop, bagConn
+
+do
+    local BGet = RS:FindFirstChild("BackpackGet")
+    local BSync = RS:FindFirstChild("BackpackSync")
+
+    local W_W = (BC and BC.Width) or 100
+    local W_H = (BC and BC.Height) or 60
+    local MAX_X, MAX_Y = W_W - 1, W_H - 1
+    local BEDROCK_TOP = (BC and BC.BedrockTop) or 5
+    local DOOR_ROW = (BC and BC.DoorRow) or 26
+    local MAX_PLAT = math.min(55, MAX_Y - 2)
+    local PLAT_PARITY = BEDROCK_TOP % 2
+    local SURFACE_PLAT = DOOR_ROW - ((DOOR_ROW % 2 == PLAT_PARITY) and 0 or 1)
+    local ClearSet = { Dirt = true, Rock = true, Lava = true }
+
+    local PlatOrder = { "WoodPlatform", "CloudPlatform", "CandyCanePlatform", "SlimePlatform", "CarnivalPlatform", "Ladder", "CarnivalLadders", "ClimbingVine" }
+    local PlatSet = {}
+    for _, id in ipairs(PlatOrder) do PlatSet[id] = true end
+    if BC and BC.ById then
+        for id, def in pairs(BC.ById) do
+            if typeof(def) == "table" and def.Placeable and def.Solid == false and not PlatSet[id] then
+                local lid = string.lower(tostring(id))
+                if string.find(lid, "platform", 1, true) or string.find(lid, "ladder", 1, true) then
+                    PlatSet[id] = true
+                    table.insert(PlatOrder, id)
+                end
+            end
+        end
+    end
+
+    local F = {
+        dirt = 0, seed = 0, plat = {}, lastBag = 0,
+        lastJump = 0, lastHit = 0, lastPlace = 0,
+        dir = 1, platX = nil, doors = {}, activeHarvest = nil,
+        pickup = nil, pickupUntil = 0, lastBreakAct = 0, tempStep = nil,
+        lastWX = nil, stuckAt = 0, statKey = "",
+    }
+
+    local function applyBag(d)
+        if typeof(d) ~= "table" then return end
+        F.dirt = tonumber(d.Dirt) or 0
+        F.seed = tonumber(d.DirtSeed) or 0
+        for _, id in ipairs(PlatOrder) do F.plat[id] = tonumber(d[id]) or 0 end
+    end
+    local function syncBag(force)
+        if not BGet then return end
+        if not force and (os.clock() - F.lastBag) < 2.2 then return end
+        F.lastBag = os.clock()
+        local ok, data = pcall(function() return BGet:InvokeServer() end)
+        if ok then applyBag(data) end
+    end
+    bagConn = BSync and BSync.OnClientEvent:Connect(applyBag)
+
+    local function getPlatItem()
+        local total, best = 0, nil
+        for _, id in ipairs(PlatOrder) do
+            local c = F.plat[id] or 0
+            if c > 0 then total += c; best = best or id end
+        end
+        return best, total
+    end
+
+    local function fStats()
+        local key = F.dirt .. ":" .. F.seed .. ":" .. sent .. ":" .. harvested
+        if key == F.statKey then return end
+        F.statKey = key
+        statsText.Text = string.format("Dirt %d  •  Seed %d  •  Pasang %d  •  Panen %d", F.dirt, F.seed, sent, harvested)
+    end
+
+    -- ---- pemeriksaan grid ----
+    local function isPlatformAt(gx, gy)
+        if not BC.InBounds(gx, gy) then return false end
+        local fg = WG.get(gx, gy, false)
+        return fg ~= nil and PlatSet[fg] == true
+    end
+    local function isSolidAt(gx, gy)
+        if not BC.InBounds(gx, gy) then return true end
+        local fg = WG.get(gx, gy, false)
+        if not fg then return false end
+        local def = BC.ById and BC.ById[fg]
+        if def and (def.Walkthrough or def.Solid == false) then return false end
+        return true
+    end
+    local function hasStandFloor(gx, gy) return isSolidAt(gx, gy) or isPlatformAt(gx, gy) end
+    local function isFarmBreakable(gx, gy)
+        if not BC.InBounds(gx, gy) then return nil end
+        local fg = WG.get(gx, gy, false)
+        if fg == "Dirt" or fg == "Rock" or fg == "Lava" then return fg end
+        return nil
+    end
+
+    -- ---- aksi ----
+    local function fJump(hum)
+        local now = os.clock()
+        if now - F.lastJump < 0.26 then return end
+        F.lastJump = now
+        if hum then hum.Jump = true end
+        setKey(Enum.KeyCode.Space, true)
+        task.delay(0.1, function() setKey(Enum.KeyCode.Space, false) end)
+    end
+
+    local function fBreak(tx, ty)
+        local cx, cy = myCell()
+        if not cx then return false end
+        local r = getRange()
+        if math.abs(tx - cx) > r or math.abs(ty - cy) > r then return false end
+        local now = os.clock()
+        if now - F.lastHit >= hitDelay() then
+            F.lastHit = now
+            hits += 1
+            pcall(function() BA:FireServer("Hit", tx, ty) end)
+        end
+        return true
+    end
+
+    local function fPlace(gx, gy, itemId)
+        if not BC.InBounds(gx, gy) or WG.get(gx, gy, false) ~= nil then return false end
+        local now = os.clock()
+        if now - F.lastPlace < cfg.fCd then return false end
+        F.lastPlace = now
+        pcall(function() BA:FireServer("Place", gx, gy, itemId) end)
+        sent += 1
+        if itemId == "Dirt" then F.dirt = math.max(0, F.dirt - 1)
+        elseif itemId == "DirtSeed" then F.seed = math.max(0, F.seed - 1)
+        elseif PlatSet[itemId] then F.plat[itemId] = math.max(0, (F.plat[itemId] or 1) - 1) end
+        return true
+    end
+    local function fDirt(gx, gy)
+        if F.dirt <= 0 then return false end
+        return fPlace(gx, gy, "Dirt")
+    end
+
+    local function fWalk(tx, ty, avoidLava, breakFront)
+        local cx, cy, hrp = myCell()
+        if not cx then return false end
+        local hum = player.Character and player.Character:FindFirstChildOfClass("Humanoid")
+        local tw = BC.CellToWorld(tx, ty)
+        local dxW = tw.X - hrp.Position.X
+        if math.abs(dxW) <= 2.0 then
+            setMove(0, false)
+            if ty > cy then fJump(hum) end
+            return true
+        end
+        local dir = (dxW > 0) and 1 or -1
+        if avoidLava and (WG.get(cx + dir, cy, false) == "Lava" or WG.get(cx + dir, cy - 1, false) == "Lava") then
+            setMove(0, false)
+            return false
+        end
+        setMove(dir, false)
+        local now = os.clock()
+        local ahead = WG.get(cx + dir, cy, false)
+        local jump = false
+        if isSolidAt(cx + dir, cy) then
+            if not (breakFront and ahead and ClearSet[ahead]) then jump = true end
+        elseif ty > cy and math.abs(cx - tx) <= 3 then
+            jump = true
+        end
+        if F.lastWX == nil then
+            F.lastWX, F.stuckAt = hrp.Position.X, now
+        elseif now - F.stuckAt >= 0.22 then
+            if math.abs(hrp.Position.X - F.lastWX) < 0.15 then jump = true end
+            F.lastWX, F.stuckAt = hrp.Position.X, now
+        end
+        if jump then fJump(hum) end
+        return false
+    end
+
+    local function jumpOnto(tx, ty, py)
+        local cx, cy, hrp = myCell()
+        if not cx then return end
+        local hum = player.Character and player.Character:FindFirstChildOfClass("Humanoid")
+        local tw = BC.CellToWorld(tx, ty)
+        local dxW = tw.X - hrp.Position.X
+        if math.abs(dxW) > 1.2 then
+            setMove((dxW > 0) and 1 or -1, false)
+        else
+            setMove(0, false)
+        end
+        if py < ty then fJump(hum) end
+    end
+
+    -- ---- perencanaan ----
+    local function refreshDoorCols()
+        table.clear(F.doors)
+        local blks = Workspace:FindFirstChild("Blocks")
+        if not blks then return end
+        for _, b in ipairs(blks:GetChildren()) do
+            local tid = b:GetAttribute("TypeId")
+            local def = tid and BC.ById and BC.ById[tid]
+            if tid == "MainDoor" or (def and def.Door) then
+                local gx, gy = b:GetAttribute("GX"), b:GetAttribute("GY")
+                if typeof(gx) == "number" and gy == DOOR_ROW then
+                    for dx = -2, 2 do F.doors[gx + dx] = true end
+                end
+            end
+        end
+    end
+
+    local function pickFarmPlatCol(px)
+        local c0, c1 = 0, 0
+        for y = BEDROCK_TOP + 2, MAX_PLAT, 2 do
+            if isPlatformAt(0, y) then c0 += 1 end
+            if isPlatformAt(MAX_X, y) then c1 += 1 end
+        end
+        if c0 ~= c1 then return (c0 > c1) and 0 or MAX_X end
+        return (math.abs(px - 0) <= math.abs(px - MAX_X)) and 0 or MAX_X
+    end
+
+    local function getDirtBounds(platX)
+        local m = cfg.fMargin
+        local dMinX = (m or platX == 0) and 1 or 0
+        local dMaxX = (m or platX == MAX_X) and (MAX_X - 1) or MAX_X
+        return dMinX, dMaxX
+    end
+
+    local function findNextLowerAisle(minX, maxX, platX, hasPlat)
+        local margin = cfg.fMargin
+        local otherX = (platX == 0) and MAX_X or 0
+        for aisleY = SURFACE_PLAT - 1, BEDROCK_TOP + 1, -2 do
+            local platY, upY = aisleY - 1, aisleY + 1
+            if hasPlat and upY >= BEDROCK_TOP + 2 then
+                local fgP = WG.get(platX, upY, false)
+                if (fgP == nil or isFarmBreakable(platX, upY)) and not isPlatformAt(platX, upY) then return aisleY end
+            end
+            for x = 0, MAX_X do
+                if isFarmBreakable(x, aisleY) then return aisleY end
+                if margin and x == otherX and isFarmBreakable(x, upY) then return aisleY end
+            end
+            for x = minX, maxX do
+                local fg = WG.get(x, platY, false)
+                if fg == "Rock" or fg == "Lava" then return aisleY end
+                if aisleY == SURFACE_PLAT - 1 then
+                    local fgTop = WG.get(x, SURFACE_PLAT, false)
+                    if fgTop == "Rock" or fgTop == "Lava" then return aisleY end
+                end
+            end
+        end
+        return nil
+    end
+
+    local function findNextUpperPlat(minX, maxX, platX, hasPlat)
+        for y = BEDROCK_TOP, SURFACE_PLAT, 2 do
+            if hasPlat and y >= BEDROCK_TOP + 2 then
+                local fgP = WG.get(platX, y, false)
+                if (fgP == nil or isFarmBreakable(platX, y)) and not isPlatformAt(platX, y) then return y end
+            end
+            for x = minX, maxX do
+                local fg = WG.get(x, y, false)
+                if fg == "Rock" or fg == "Lava" or (F.dirt > 0 and fg == nil) then return y end
+            end
+        end
+        for y = SURFACE_PLAT + 2, MAX_PLAT, 2 do
+            if hasPlat and y >= BEDROCK_TOP + 2 then
+                local fgP = WG.get(platX, y, false)
+                if (fgP == nil or isFarmBreakable(platX, y)) and not isPlatformAt(platX, y) then return y end
+            end
+            for x = minX, maxX do
+                local fg = WG.get(x, y, false)
+                if fg == nil or fg == "Rock" or fg == "Lava" then return y end
+            end
+        end
+        return nil
+    end
+
+    local function fScanTrees(px, py)
+        local map, readyT, bestD = {}, nil, 1e9
+        local f = Workspace:FindFirstChild("Trees")
+        if not f then return map, nil end
+        local nowS = Workspace:GetServerTimeNow()
+        if nowS < 1e9 then nowS = os.time() end
+        for _, t in ipairs(f:GetChildren()) do
+            local gx, gy = t:GetAttribute("GX"), t:GetAttribute("GY")
+            if typeof(gx) == "number" and typeof(gy) == "number" and BC.InBounds(gx, gy) then
+                map[gx .. "," .. gy] = t
+                if t:GetAttribute("BlockId") == "Dirt" then
+                    local readyAt = tonumber(t:GetAttribute("ReadyAt")) or 0
+                    local stage = tonumber(t:GetAttribute("Stage")) or 0
+                    if (readyAt > 0 and nowS >= readyAt) or stage >= 3 then
+                        local d = math.abs(gx - px) + math.abs(gy - py) * 18
+                        if d < bestD then bestD = d; readyT = { x = gx, y = gy } end
+                    end
+                end
+            end
+        end
+        return map, readyT
+    end
+
+    local function findPlantSpot(px, py, minX, maxX, platX, treeMap, lowerAisle)
+        local best, bestScore = nil, 1e9
+        local minSafeY = lowerAisle and (lowerAisle + 2) or (BEDROCK_TOP + 1)
+        for y = DOOR_ROW, BEDROCK_TOP + 1, -2 do
+            if y >= minSafeY then
+                for x = minX, maxX do
+                    if x ~= platX and not (y == DOOR_ROW and F.doors[x]) then
+                        if WG.get(x, y, false) == nil and not treeMap[x .. "," .. y] and WG.get(x, y - 1, false) == "Dirt" then
+                            local sc = math.abs(y - DOOR_ROW) * 100 + ((y ~= py) and 220 or 0) + math.abs(x - px)
+                            if sc < bestScore then bestScore = sc; best = { x = x, y = y } end
+                        end
+                    end
+                end
+            end
+        end
+        if best then return best end
+        for y = DOOR_ROW + 2, MAX_PLAT + 1, 2 do
+            for x = minX, maxX do
+                if x ~= platX and WG.get(x, y, false) == nil and not treeMap[x .. "," .. y] and WG.get(x, y - 1, false) == "Dirt" then
+                    local sc = math.abs(y - DOOR_ROW) * 100 + ((y ~= py) and 220 or 0) + math.abs(x - px)
+                    if sc < bestScore then bestScore = sc; best = { x = x, y = y } end
+                end
+            end
+        end
+        return best
+    end
+
+    local function pickDropCol(px, py, targetY, platX)
+        local otherX = (platX == 0) and MAX_X or 0
+        for _, sx in ipairs({ otherX, platX }) do
+            local blocked = false
+            for y = py - 1, targetY, -1 do
+                local fg = WG.get(sx, y, false)
+                if (fg ~= nil and not isFarmBreakable(sx, y)) or isPlatformAt(sx, y) then blocked = true; break end
+            end
+            if not blocked then return sx end
+        end
+        local bestX, bestD = nil, 1e9
+        for x = 0, MAX_X do
+            local blocked = false
+            for y = py - 1, targetY, -1 do
+                local fg = WG.get(x, y, false)
+                if (fg ~= nil and not isFarmBreakable(x, y)) or isPlatformAt(x, y) then blocked = true; break end
+            end
+            if not blocked then
+                local d = math.abs(x - px)
+                if d < bestD then bestD = d; bestX = x end
+            end
+        end
+        return bestX or otherX
+    end
+
+    -- ---- naik / turun antar baris ----
+    local function navigateVert(targetStandY, px, py, platX, minX, maxX, range, now, label)
+        local platId = (cfg.fPhase ~= "break") and getPlatItem() or nil
+        if py > targetStandY then
+            local dropX = pickDropCol(px, py, targetStandY, platX)
+            if px ~= dropX then
+                local d = (dropX > px) and 1 or -1
+                if isFarmBreakable(px + d, py) then
+                    fBreak(px + d, py)
+                    F.lastBreakAct = now
+                    setStatus("Buka jalur ke (" .. dropX .. "," .. py .. ")")
+                    if isSolidAt(px + d, py) then setMove(0, false) return end
+                end
+                fWalk(dropX, py, true, true)
+                setStatus(string.format("%s: turun via X=%d", label, dropX))
+                return
+            end
+            local digY = nil
+            for y = py - 1, math.max(targetStandY, py - range), -1 do
+                if isFarmBreakable(dropX, y) then digY = y; break end
+            end
+            if digY then
+                fBreak(dropX, digY)
+                F.lastBreakAct = now
+                setStatus(string.format("%s: gali turun (%d,%d)", label, dropX, digY))
+            else
+                fWalk(dropX, targetStandY, true, false)
+            end
+            return
+        end
+
+        -- naik lewat kolom plat
+        local curFloor = py - 1
+        local stepRow = curFloor + ((curFloor % 2 == PLAT_PARITY) and 2 or 1)
+        stepRow = math.clamp(stepRow, BEDROCK_TOP + 2, MAX_PLAT)
+        local adjX = (platX == 0) and 1 or (MAX_X - 1)
+        if isFarmBreakable(platX, stepRow) then
+            F.lastBreakAct = now
+            setMove(0, false)
+            if not fBreak(platX, stepRow) then fWalk(adjX, py, true, true) end
+            setStatus("Bersihkan ujung plat Y=" .. stepRow)
+            return
+        elseif isFarmBreakable(platX, stepRow + 1) then
+            F.lastBreakAct = now
+            setMove(0, false)
+            if not fBreak(platX, stepRow + 1) then fWalk(adjX, py, true, true) end
+            setStatus("Bersihkan ruang atas plat Y=" .. (stepRow + 1))
+            return
+        end
+
+        local hasPlatHere = hasStandFloor(platX, stepRow)
+        if not hasPlatHere and platId then
+            if math.abs(px - platX) > range then
+                fWalk(adjX, py, true, true)
+                setStatus(string.format("%s: ke ujung X=%d pasang plat", label, platX))
+            else
+                setMove(0, false)
+                fPlace(platX, stepRow, platId)
+                setStatus(string.format("Pasang %s di (%d,%d)", platId, platX, stepRow))
+            end
+            return
+        end
+        if hasPlatHere then
+            jumpOnto(platX, stepRow + 1, py)
+            setStatus(string.format("%s: naik plat Y=%d...", label, stepRow))
+            return
+        end
+
+        -- cadangan tanpa Platform: tangga Dirt sementara
+        local stairX = (platX == 0) and math.max(1, minX) or math.min(MAX_X - 1, maxX)
+        local adjStair = (platX == 0) and (stairX + 1) or (stairX - 1)
+        if WG.get(stairX, stepRow - 1, false) == nil and WG.get(stairX, stepRow, false) == nil then
+            if px == stairX or math.abs(px - stairX) > range then
+                fWalk(adjStair, py, true, true)
+                setStatus("Menuju tangga sementara...")
+            else
+                setMove(0, false)
+                if fDirt(stairX, stepRow - 1) then
+                    F.tempStep = { x = stairX, y = stepRow - 1, at = now }
+                    setStatus("Pasang tangga Dirt sementara...")
+                end
+            end
+        elseif py < stepRow then
+            jumpOnto(stairX, stepRow, py)
+            setStatus("Naik tangga sementara...")
+        else
+            local landX = (stairX == minX) and (stairX + 1) or (stairX - 1)
+            if WG.get(landX, stepRow, false) == nil then
+                setMove(0, false)
+                fDirt(landX, stepRow)
+            else
+                jumpOnto(landX, stepRow + 1, py)
+            end
+        end
+    end
+
+    -- ---- fase gali: lorong dari pintu ke bawah ----
+    local function carveLowerStep(aisleY, px, py, minX, maxX, platX, range, now)
+        local platY, upY = aisleY - 1, aisleY + 1
+        local margin = cfg.fMargin
+        local otherX = (platX == 0) and MAX_X or 0
+        local platId, platTot = getPlatItem()
+        local placing = cfg.fPhase ~= "break"
+        if not placing then platId = nil end
+        setStatus(string.format("Kelang Y=%d | Dirt:%d | Seed:%d | Plat:%d", aisleY, F.dirt, F.seed, platTot))
+
+        if py ~= aisleY then
+            navigateVert(aisleY, px, py, platX, minX, maxX, range, now, "Kelang Y=" .. aisleY)
+            return
+        end
+
+        -- pasang Platform di (platX, upY)
+        if platId and upY >= BEDROCK_TOP + 2 and math.abs(px - platX) <= range then
+            if WG.get(platX, upY, false) == nil then
+                fPlace(platX, upY, platId)
+            end
+        end
+
+        -- tambal lantai Dirt
+        if placing and F.dirt > 0 then
+            local order = { px + F.dir, px - F.dir, px, px + 2 * F.dir, px - 2 * F.dir }
+            for _, gx in ipairs(order) do
+                if gx >= minX and gx <= maxX and math.abs(gx - px) <= range and WG.get(gx, platY, false) == nil then
+                    fDirt(gx, platY)
+                end
+            end
+            if aisleY == SURFACE_PLAT - 1 then
+                for _, gx in ipairs(order) do
+                    if gx >= minX and gx <= maxX and math.abs(gx - px) <= range and WG.get(gx, SURFACE_PLAT, false) == nil then
+                        fDirt(gx, SURFACE_PLAT)
+                    end
+                end
+            end
+        end
+
+        -- pilih target gali (termasuk BATU/LAVA di lantai bawah kaki, ty == platY)
+        local bTarget, bScore = nil, -1e9
+        for dy = 1, -1, -1 do
+            local ty = aisleY + dy
+            if BC.InBounds(0, ty) then
+                for dx = -range, range do
+                    local tx = px + dx
+                    if BC.InBounds(tx, ty) then
+                        local fg = isFarmBreakable(tx, ty)
+                        if fg then
+                            local okTile = (ty == aisleY)
+                                or (ty == platY and tx >= minX and tx <= maxX and (fg == "Rock" or fg == "Lava"))
+                                or (ty == upY and ((tx == platX) or (margin and tx == otherX)
+                                    or (ty == SURFACE_PLAT and tx >= minX and tx <= maxX and (fg == "Rock" or fg == "Lava"))))
+                            if okTile then
+                                local sc = (fg == "Lava" and 2500 or 0) + (ty == aisleY and 900 or 250) - math.abs(dx) * 3
+                                if ty == aisleY and dx == F.dir then sc += 400 end
+                                if (tx - px) * F.dir >= 0 then sc += 30 end
+                                if sc > bScore then bScore = sc; bTarget = { x = tx, y = ty, fg = fg } end
+                            end
+                        end
+                    end
+                end
+            end
+        end
+        if bTarget then
+            F.lastBreakAct = now
+            fBreak(bTarget.x, bTarget.y)
+            setStatus(string.format("Gali (%d,%d): %s", bTarget.x, bTarget.y, tostring(bTarget.fg)))
+        end
+
+        -- tujuan berikutnya di lorong
+        local goalX, bestD = nil, 1e9
+        for x = 0, MAX_X do
+            local needPlat = (x == platX and platId ~= nil and upY >= BEDROCK_TOP + 2 and not isPlatformAt(platX, upY)
+                and (WG.get(platX, upY, false) == nil or isFarmBreakable(platX, upY) ~= nil))
+            local fgPl = WG.get(x, platY, false)
+            local need = needPlat
+                or isFarmBreakable(x, aisleY) ~= nil
+                or (margin and x == otherX and isFarmBreakable(x, upY) ~= nil)
+                or (x >= minX and x <= maxX and (fgPl == "Rock" or fgPl == "Lava" or (placing and F.dirt > 0 and fgPl == nil)))
+                or (aisleY == SURFACE_PLAT - 1 and x >= minX and x <= maxX
+                    and (WG.get(x, SURFACE_PLAT, false) == "Rock" or WG.get(x, SURFACE_PLAT, false) == "Lava"
+                        or (placing and F.dirt > 0 and WG.get(x, SURFACE_PLAT, false) == nil)))
+            if need then
+                local sc = math.abs(x - px) - (((x - px) * F.dir >= 0) and 140 or 0)
+                if sc < bestD then bestD = sc; goalX = x end
+            end
+        end
+        if not goalX then setMove(0, false) return end
+        if (goalX - px) * F.dir < 0 then F.dir = -F.dir end
+        local dir = (goalX >= px) and 1 or -1
+        if placing and (px + dir >= minX and px + dir <= maxX) and WG.get(px + dir, platY, false) == nil and F.dirt > 0 then
+            fDirt(px + dir, platY)
+            setMove(0, false)
+            return
+        end
+        local holdFront = bTarget and bTarget.y == aisleY and math.abs(bTarget.x - px) <= 1 and isSolidAt(bTarget.x, aisleY)
+        if holdFront then
+            setMove(0, false)
+        else
+            fWalk(goalX, aisleY, true, true)
+        end
+    end
+
+    -- ---- satu langkah Dirt Farm ----
+    local function farmStep()
+        local cx, cy = myCell()
+        if not cx then return end
+        syncBag(false)
+        fStats()
+        local now = os.clock()
+        local px, py = cx, cy
+        local range = getRange()
+        if not F.platX then F.platX = pickFarmPlatCol(px) end
+        local platX = F.platX
+        local minX, maxX = getDirtBounds(platX)
+        local platId, platTot = getPlatItem()
+        local phase = cfg.fPhase
+        if phase == "break" then platId = nil end
+
+        -- 0. bersihkan tangga sementara
+        if F.tempStep then
+            if (now - (F.tempStep.at or now)) > 2.2 or py > F.tempStep.y + 2 then
+                F.tempStep = nil
+            elseif py >= F.tempStep.y + 2 and px ~= F.tempStep.x and hasStandFloor(px, py - 1)
+                and math.abs(F.tempStep.x - px) <= range and math.abs(F.tempStep.y - py) <= range then
+                if WG.get(F.tempStep.x, F.tempStep.y, false) == "Dirt" then
+                    setMove(0, false)
+                    fBreak(F.tempStep.x, F.tempStep.y)
+                    setStatus("Hapus tangga sementara...")
+                    return
+                else
+                    F.tempStep = nil
+                end
+            end
+        end
+
+        -- 1. pungut hasil panen
+        if F.pickup and now < F.pickupUntil then
+            fWalk(F.pickup.x, F.pickup.y, true, false)
+            setStatus("Pungut Dirt & Seed hasil panen...")
+            return
+        elseif F.pickup then
+            F.pickup = nil
+            syncBag(true)
+        end
+
+        local lowerAisle = findNextLowerAisle(minX, maxX, platX, platId ~= nil)
+        if phase == "place" then lowerAisle = nil end
+        local treeMap, readyTree
+        if cfg.fSeed and phase ~= "break" then
+            treeMap, readyTree = fScanTrees(px, py)
+            -- pohon baru selesai dipanen
+            if F.activeHarvest and not treeMap[F.activeHarvest.x .. "," .. F.activeHarvest.y] then
+                harvested += 1
+                F.pickup = F.activeHarvest
+                F.pickupUntil = now + 0.45
+                F.activeHarvest = nil
+                return
+            end
+            -- 2. panen pohon matang
+            if readyTree then
+                F.activeHarvest = readyTree
+                if py ~= readyTree.y then
+                    navigateVert(readyTree.y, px, py, platX, minX, maxX, range, now, "Balik Panen")
+                    return
+                end
+                if math.abs(px - readyTree.x) <= range then
+                    setMove(0, false)
+                    fBreak(readyTree.x, readyTree.y)
+                    setStatus(string.format("Panen pohon Dirt (%d,%d)", readyTree.x, readyTree.y))
+                else
+                    fWalk(readyTree.x, readyTree.y, true, true)
+                    setStatus(string.format("Menuju panen (%d,%d)...", readyTree.x, readyTree.y))
+                end
+                return
+            else
+                F.activeHarvest = nil
+            end
+            -- 3. tanam Dirt Seed
+            if F.seed > 0 and (now - F.lastBreakAct) > 0.35 then
+                local spot = findPlantSpot(px, py, minX, maxX, platX, treeMap, lowerAisle)
+                if spot then
+                    if py ~= spot.y then
+                        navigateVert(spot.y, px, py, platX, minX, maxX, range, now, "Menuju Tanam")
+                        return
+                    end
+                    if math.abs(px - spot.x) <= range then
+                        if fPlace(spot.x, spot.y, "DirtSeed") then
+                            setStatus(string.format("Tanam Dirt Seed (%d,%d)", spot.x, spot.y))
+                        end
+                    end
+                    fWalk(spot.x, spot.y, true, true)
+                    return
+                end
+            end
+        end
+
+        -- 4. fase gali: lorong dari pintu ke bawah
+        if lowerAisle then
+            carveLowerStep(lowerAisle, px, py, minX, maxX, platX, range, now)
+            return
+        end
+        if phase == "break" then
+            stop("Gali selesai: Dirt/Batu di bawah sudah bersih")
+            return
+        end
+
+        -- 5. fase pasang: naik pakai Platform, pasang Dirt tiap baris
+        local curRow = findNextUpperPlat(minX, maxX, platX, platId ~= nil)
+        if not curRow then
+            stop("Auto Dirt Farm SELESAI! Panen " .. harvested)
+            return
+        end
+        local rowNeedsPlat = (platId ~= nil and curRow >= BEDROCK_TOP + 2 and not isPlatformAt(platX, curRow))
+
+        if F.dirt <= 0 and not rowNeedsPlat then
+            local hasBreak = false
+            for dy = -1, 1 do
+                for dx = -range, range do
+                    if isFarmBreakable(px + dx, py + dy) then hasBreak = true; break end
+                end
+                if hasBreak then break end
+            end
+            if not hasBreak then
+                syncBag(true)
+                if F.dirt <= 0 then
+                    if F.seed > 0 and cfg.fSeed then
+                        setMove(0, false)
+                        setStatus("Menunggu pohon tumbuh / cek seed...")
+                        return
+                    end
+                    local tf = Workspace:FindFirstChild("Trees")
+                    if cfg.fSeed and tf and #tf:GetChildren() > 0 then
+                        setMove(0, false)
+                        setStatus("Dirt habis, menunggu pohon Dirt siap panen...")
+                        return
+                    end
+                    stop("Dirt & Seed habis (x0)!")
+                    return
+                end
+            end
+        end
+
+        setStatus(string.format("Plat Y=%d | Dirt:%d | Seed:%d | Plat:%d", curRow, F.dirt, F.seed, platTot))
+
+        local standRow = curRow + 1
+        if py ~= standRow then
+            navigateVert(standRow, px, py, platX, minX, maxX, range, now, "Naik Y=" .. standRow)
+            return
+        end
+
+        -- pasang Platform di ujung dulu sebelum Dirt
+        if rowNeedsPlat then
+            local fgP = WG.get(platX, curRow, false)
+            if isFarmBreakable(platX, curRow) then
+                setMove(0, false)
+                if not fBreak(platX, curRow) then fWalk(platX, standRow, true, true) end
+                setStatus("Bersihkan ujung plat (" .. platX .. "," .. curRow .. ")")
+                return
+            end
+            if math.abs(px - platX) <= range and fgP == nil then
+                if fPlace(platX, curRow, platId) then
+                    setStatus(string.format("Pasang %s di (%d,%d)", platId, platX, curRow))
+                end
+                return
+            else
+                fWalk(platX, standRow, true, true)
+                setStatus(string.format("Menuju ujung X=%d pasang plat Y=%d", platX, curRow))
+                return
+            end
+        end
+
+        local targetX, bestD = nil, 1e9
+        for x = minX, maxX do
+            local fg = BC.InBounds(x, curRow) and WG.get(x, curRow, false)
+            if fg == nil or fg == "Rock" or fg == "Lava" or isFarmBreakable(x, standRow) then
+                local sc = math.abs(x - px) - (((x - px) * F.dir >= 0) and 150 or 0)
+                if sc < bestD then bestD = sc; targetX = x end
+            end
+        end
+        if not targetX then setMove(0, false) return end
+        if (targetX - px) * F.dir < 0 then F.dir = -F.dir end
+        local dir = (targetX >= px) and 1 or -1
+
+        for dx = -range, range do
+            local gx = px + dx
+            if BC.InBounds(gx, curRow) then
+                local fgP = WG.get(gx, curRow, false)
+                local fgA = WG.get(gx, standRow, false)
+                if fgA == "Dirt" or fgA == "Rock" or fgA == "Lava" then
+                    F.lastBreakAct = now
+                    fBreak(gx, standRow)
+                    setStatus("Bersihkan halangan Y=" .. standRow)
+                    if isSolidAt(gx, standRow) then setMove(0, false) end
+                    return
+                elseif gx >= minX and gx <= maxX and (fgP == "Rock" or fgP == "Lava") then
+                    -- BATU DI BAWAH KAKI: selalu dipecahkan dulu (dx=0 = tepat di bawah karakter)
+                    F.lastBreakAct = now
+                    setMove(0, false)
+                    fBreak(gx, curRow)
+                    setStatus(string.format("Pecah %s di Y=%d", tostring(fgP), curRow))
+                    return
+                end
+            end
+        end
+
+        -- pasang Dirt di lantai
+        local cands = { px + dir, px + 2 * dir, px, px - dir, px - 2 * dir }
+        for _, gx in ipairs(cands) do
+            if gx >= minX and gx <= maxX and math.abs(gx - px) <= range and BC.InBounds(gx, curRow) and WG.get(gx, curRow, false) == nil then
+                if fDirt(gx, curRow) then
+                    setStatus(string.format("Pasang Dirt (%d,%d)", gx, curRow))
+                end
+                break
+            end
+        end
+
+        local nextFloorSolid = (curRow <= BEDROCK_TOP) or (px + dir < minX) or (px + dir > maxX) or hasStandFloor(px + dir, curRow)
+        if not nextFloorSolid then
+            setMove(0, false)
+        else
+            fWalk(targetX, standRow, true, true)
+        end
+    end
+
+    farmLoop = function()
+        F.dir = 1
+        F.platX = nil
+        F.tempStep = nil
+        F.activeHarvest = nil
+        F.pickup = nil
+        F.pickupUntil = 0
+        F.lastBreakAct = 0
+        F.lastWX = nil
+        F.statKey = ""
+        refreshDoorCols()
+        syncBag(true)
+        if F.dirt <= 0 and F.seed <= 0 and not getPlatItem() then
+            setStatus("Tas kosong: butuh Dirt, Dirt Seed, atau Platform", C.warn)
+        end
+        while running and runMode == "farm" do
+            local ok, err = pcall(farmStep)
+            if not ok then
+                setMove(0, false)
+                setStatus("Error: " .. tostring(err), C.err)
+                print("[AutoPlant] Error Dirt Farm: " .. tostring(err))
+                task.wait(0.5)
+            end
+            RunService.Heartbeat:Wait()
+        end
+        setMove(0, false)
+    end
+end
+
+-- =====================================================================
+-- ===== START =====
+-- =====================================================================
 local function start()
     if running then stop("Dihentikan") return end
     if not (BC and WG and BA) then
@@ -1144,13 +2065,14 @@ local function start()
     getgenv().AP_STOP_REASON = nil
     task.spawn(function()
         capFps()
-        setControls(false)
+        if not isMobile then setControls(false) end
     end)
     setRunningUI(true)
     setStatus("Memulai...")
     if cfg.hidePanel then root.Visible = false end
 
     task.spawn(function()
+        if runMode == "farm" then farmLoop() return end
         startWorker() -- cek seed dilakukan oleh proses tanam, tidak menahan karakter
 
         local rowNo = 1
@@ -1201,6 +2123,7 @@ closeBtn.MouseButton1Click:Connect(function()
     focusGainConn:Disconnect()
     idledConn:Disconnect()
     dragConn:Disconnect()
+    if bagConn then bagConn:Disconnect() end
     gui:Destroy()
     getgenv().AP_LOADED = nil
 end)
